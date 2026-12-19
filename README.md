@@ -33,7 +33,7 @@ Không cần mở app rời · Không cần paste code vào DevTools Console · 
 | `PLAY_ACTIVITY` | Hỗ trợ | Hỗ trợ |
 | `PLAY_ON_DESKTOP` | Hỗ trợ đầy đủ (giả lập game native, 1x/2x song song) | Thử HTTP heartbeat fallback |
 | `STREAM_ON_DESKTOP` | Hỗ trợ đầy đủ | Thử HTTP heartbeat fallback (bỏ qua nếu cần Desktop) |
-| `ACHIEVEMENT_IN_ACTIVITY` (`Mốc Activity`) | Hỗ trợ qua công tắc **Mốc Activity** (OAuth2 tạm + relay cục bộ `127.0.0.1` → `discordsays.com` + tự thu hồi quyền) | Chưa hỗ trợ (cần Electron main-process relay) |
+| `ACHIEVEMENT_IN_ACTIVITY` (`Mốc Activity`) | **Phiên bản Pro** — bật công tắc **Mốc Activity PRO** (OAuth2 tạm + relay cục bộ `127.0.0.1` → `discordsays.com` + tự thu hồi quyền) | Chưa hỗ trợ (cần Electron main-process relay) |
 | `PLAY_ON_XBOX` | Không hỗ trợ (cần thiết bị/presence Xbox thật) | Không hỗ trợ |
 | Tự canh 24/7 | Có | Có (tự quét mỗi 15 phút) |
 | Số dư Orbs | Có | Có |
@@ -221,6 +221,6 @@ in-discord-quest-helper/
 
 - **Website & công cụ ước tính doanh thu**: https://ganznosuy.github.io/in-discord-quest-helper/
 - **Quảng cáo sạch (Sponsor Slot)**: chỉ hiển thị 1 thanh banner tĩnh nhỏ ở đáy panel (PC & Mobile), lấy cấu hình động từ [`docs/ads.json`](./docs/ads.json). Bạn có thể đổi nội dung, link, hoặc tắt quảng cáo toàn hệ thống chỉ bằng cách sửa 1 file JSON trên GitHub — **không cần người dùng cài lại app**.
-- **Định hướng gói Pro**: đề xuất `29.000đ/tháng` · `69.000đ/3 tháng` · `149.000đ trọn đời` (quốc tế `$2/tháng` · `$9 trọn đời`) — tắt 100% quảng cáo, thêm Webhook Telegram/Discord, thống kê Orbs & hỗ trợ ưu tiên.
+- **Định hướng gói Pro**: đề xuất `29.000đ/tháng` · `69.000đ/3 tháng` · `149.000đ trọn đời` (quốc tế `$2/tháng` · `$9 trọn đời`) — **tự động hoàn thành `ACHIEVEMENT_IN_ACTIVITY` (Mốc Activity)**, tắt 100% quảng cáo, Webhook Telegram/Discord, thống kê Orbs & hỗ trợ ưu tiên.
 - **Giấy phép mới**: đã chuyển từ MIT sang **[GanZnosuy Source-Available License v1.0](./LICENSE)** (cho phép xem code kiểm chứng bảo mật và dùng cá nhân miễn phí; nghiêm cấm bán lại, phân phối lại bản sửa đổi, hoặc tắt quảng cáo/vượt khóa Pro khi chưa có sự đồng ý bằng văn bản).
 - **Bảo mật & ToS**: toàn bộ request chạy cục bộ trong phiên Discord của bạn, không gửi token hay dữ liệu cá nhân ra ngoài. Tự động hóa nhiệm vụ có thể trái Điều khoản dịch vụ (ToS) của Discord — người dùng tự chịu trách nhiệm khi sử dụng.

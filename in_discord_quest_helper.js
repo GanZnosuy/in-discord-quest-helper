@@ -746,7 +746,7 @@
       rewardLabel = rMsgs.name || rMsgs.nameWithArticle || rMsgs.name_with_article || (orbQty ? `${orbQty} Orbs` : rewardLabel);
     }
 
-    const supported = AUTO_SUPPORTED_TASKS.includes(taskKey) && (taskKey !== 'ACHIEVEMENT_IN_ACTIVITY' || state.achievementBypass);
+    const supported = AUTO_SUPPORTED_TASKS.includes(taskKey) && (taskKey !== 'ACHIEVEMENT_IN_ACTIVITY' || (state.achievementBypass && isProActive()));
     const queueInfo = getQueuePositionInfo(idStr);
     const skipReason = state.skippedQuests.get(idStr) || '';
 
@@ -1897,6 +1897,13 @@
     const quest = parseQuest(mods.QuestsStore.getQuest(questId));
     if (!quest || quest.completed || quest.expired) return;
 
+    if (!isProActive()) {
+      state.skippedQuests.set(quest.id, 'Tính năng Pro: nâng cấp Pro để tự động hoàn thành Mốc Activity');
+      state.statusText = '👑 Mốc Activity tự động chỉ dành cho phiên bản Pro';
+      renderUI();
+      return;
+    }
+
     if (!state.achievementBypass) {
       state.skippedQuests.set(quest.id, 'Đang tắt tự động Mốc Activity (OAuth)');
       return;
@@ -2575,12 +2582,22 @@
     }
 
     const achLbl = document.createElement('label');
-    achLbl.title = 'Tự động hoàn thành ACHIEVEMENT_IN_ACTIVITY qua OAuth2 tạm + discordsays ACF (tự thu hồi quyền ngay sau khi xong)';
+    const proOn = isProActive();
+    achLbl.title = proOn
+      ? 'PRO: Tự động hoàn thành ACHIEVEMENT_IN_ACTIVITY qua OAuth2 tạm + discordsays ACF (tự thu hồi quyền ngay sau khi xong)'
+      : 'Tính năng Pro: Nâng cấp Pro để tự động hoàn thành Mốc Activity (OAuth2 + discordsays ACF)';
     achLbl.style.cssText = 'display:flex;align-items:center;gap:4px;font-size:11px;color:#cbd5e1;cursor:pointer;';
     const achChk = document.createElement('input');
     achChk.type = 'checkbox';
-    achChk.checked = state.achievementBypass;
+    achChk.checked = proOn && state.achievementBypass;
     achChk.addEventListener('change', () => {
+      if (!isProActive()) {
+        achChk.checked = false;
+        state.statusText = '👑 Tự động Mốc Activity thuộc phiên bản Pro — bấm Xem gói Pro để mở khóa';
+        openSafeExternalUrl('https://ganznosuy.github.io/in-discord-quest-helper/#pro');
+        renderUI();
+        return;
+      }
       state.achievementBypass = achChk.checked;
       try { localStorage.setItem(ACH_BYPASS_KEY, state.achievementBypass ? '1' : '0'); } catch (_) {}
       state.lastRenderSig = '';
@@ -2588,7 +2605,10 @@
     });
     const achTxt = document.createElement('span');
     achTxt.textContent = 'Mốc Activity';
-    achLbl.append(achChk, achTxt);
+    const achProTag = document.createElement('span');
+    achProTag.textContent = 'PRO';
+    achProTag.style.cssText = 'font-size:8.5px;font-weight:800;padding:1px 4px;border-radius:4px;background:linear-gradient(135deg,#a78bfa,#5865f2);color:#fff;letter-spacing:.3px;';
+    achLbl.append(achChk, achTxt, achProTag);
     bar.appendChild(achLbl);
 
     const autoLbl = document.createElement('label');

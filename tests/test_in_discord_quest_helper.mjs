@@ -812,6 +812,7 @@ test('ACHIEVEMENT_IN_ACTIVITY uses task applications[0].id, completes via relay,
   };
 
   harness.window[Symbol.for('agy.ui.qhub.relay')] = { url: 'http://127.0.0.1:49999', token: 'boot-tok' };
+  harness.context.localStorage.setItem('agy_ui_qhub_license_v1_active', '1');
   harness.context.URL = URL;
   harness.context.fetch = async (url, init) => {
     const body = JSON.parse(init.body || '{}');
@@ -884,6 +885,7 @@ test('ACHIEVEMENT_IN_ACTIVITY skips age-gated 50165 quest cleanly and revokes te
     return { body: {} };
   };
 
+  harness.context.localStorage.setItem('agy_ui_qhub_license_v1_active', '1');
   vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
   const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
   t.after(() => api.dispose());
@@ -896,4 +898,40 @@ test('ACHIEVEMENT_IN_ACTIVITY skips age-gated 50165 quest cleanly and revokes te
   if (stateSnap && stateSnap.skippedQuests && typeof stateSnap.skippedQuests.get === 'function') {
     assert.match(String(stateSnap.skippedQuests.get(qid)), /giới hạn tuổi|50165/i);
   }
+});
+
+test('Free tier blocks ACHIEVEMENT_IN_ACTIVITY without calling /oauth2/authorize', async (t) => {
+  const qid = '1499999999999999003';
+  const taskAppId = '1399999999999999333';
+  const q = {
+    id: qid,
+    config: {
+      expiresAt: new Date(Date.now() + 86400000).toISOString(),
+      messages: { questName: 'Pro Only Activity' },
+      taskConfigV2: {
+        tasks: {
+          ACHIEVEMENT_IN_ACTIVITY: { type: 'ACHIEVEMENT_IN_ACTIVITY', target: 4, applications: [{ id: taskAppId }] },
+        },
+      },
+      rewardsConfig: { rewards: [{ orbQuantity: 700, messages: { name: '700 Orbs' } }] },
+    },
+    userStatus: { enrolledAt: new Date(Date.now() - 5000).toISOString(), progress: {} },
+  };
+
+  const harness = createDiscordHarness({ initialQuests: [q] });
+  let oauthCalled = false;
+  const origPost = harness.api.post.bind(harness.api);
+  harness.api.post = async (req) => {
+    if (req.url === '/oauth2/authorize') oauthCalled = true;
+    return origPost(req);
+  };
+
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  assert.equal(api.enqueueQuest(qid), false, 'Free tier must not enqueue ACHIEVEMENT_IN_ACTIVITY');
+  await api.runAll();
+  assert.equal(oauthCalled, false, 'Free tier must never call /oauth2/authorize');
+  assert.ok(!harness.questMap.get(qid).userStatus.completedAt);
 });
