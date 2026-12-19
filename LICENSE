@@ -1,44 +1,93 @@
-GanZnosuy Source-Available License v1.0 (Personal Use Only)
+# In-Discord Quest Helper License
 
 Copyright (c) 2026 GanZnosuy. All rights reserved.
 
-This software and its associated documentation files (the "Software") are made
-available in source-available form strictly for transparency, security auditing,
-and personal, non-commercial use.
+This project uses a **source-available, dual-tier license** modeled after the
+Remotion License: free for individuals, non-profits, evaluation, and small teams
+under the Free tier terms below, and licensed separately for Pro features,
+commercial services, and organizations exceeding three (3) people.
 
-1. PERMITTED USES
-   You are granted a limited, non-exclusive, non-transferable, revocable license
-   to:
-   a) View and inspect the source code for personal security verification.
-   b) Download and run unmodified official releases of the Software for your own
-      personal, non-commercial use.
-   c) Submit bug reports or pull requests directly to the official repository.
+---
 
-2. RESTRICTIONS
-   Without prior written permission from the copyright holder (GanZnosuy), you
-   may NOT:
-   a) Sell, rent, lease, sublicense, bundle, or otherwise commercialize the
-      Software or any derivative work.
-   b) Redistribute, mirror, or publish modified versions or competing forks of
-      the Software (including rebranding or removing author attribution).
-   c) Strip, bypass, tamper with, or disable licensing checks, Pro tier gates,
-      or sponsor/advertising notices included in official builds.
-   d) Use the Software in any paid service, SaaS, account-farming farm, or
-      commercial automation offering.
+## 1. Free License
 
-3. PRO / COMMERCIAL LICENSING
-   Commercial licenses, white-label rights, or Pro tier access may be granted
-   separately by the copyright holder. See the official website for current
-   terms and contact details:
-   https://ganznosuy.github.io/in-discord-quest-helper/
+You may download, inspect, and use the official Free release of In-Discord Quest
+Helper **at no cost** without prior registration if you qualify as one of the
+following:
 
-4. DISCLAIMER & NO WARRANTY
-   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, ACCOUNT ACTIONS, OR OTHER
-   LIABILITY ARISING FROM OR IN CONNECTION WITH THE SOFTWARE.
+- **Individuals:** Personal, non-commercial use on your own device(s) within the
+  Free tier feature limits.
+- **Small Teams (up to 3 people):** Internal, non-commercial evaluation or use
+  by a team or entity with **three (3) or fewer total personnel** (including
+  employees, founders, and contractors).
+- **Non-Profit & Educational Use:** Accredited educational institutions,
+  researchers, and registered non-profit organizations operating without profit
+  distribution.
+- **Security Auditing:** Viewing the published source code strictly to verify
+  safety and privacy.
 
-Note: Commits prior to the adoption of this license remain governed by the
-terms published at the time of those commits. All current and future versions
-are governed exclusively by the GanZnosuy Source-Available License v1.0.
+---
+
+## 2. Pro License & Company License
+
+A valid, paid **Pro License** (Ed25519 HWID-bound key issued by GanZnosuy) or
+written **Company / Commercial License** is required for any of the following:
+
+- **Pro Feature Access:** Unlocking Pro-tier capabilities including unlimited
+  daily quests, ad-free operation (no 15-second interstitials), and automated
+  `ACHIEVEMENT_IN_ACTIVITY` workflows.
+- **Organizations Over 3 People:** Any for-profit company, agency, or team with
+  **more than three (3) total personnel**.
+- **Commercial Operations:** Any commercial use, paid service, automated farm,
+  bundling with another product, or revenue-generating workflow.
+
+License keys issued under the Pro License are cryptographically bound to the
+registered Hardware ID (`HWID`) and may not be shared, transferred, or resold.
+
+To inquire about Pro or Company licensing, visit:
+https://ganznosuy.github.io/in-discord-quest-helper/#license
+
+---
+
+## 3. Restrictions
+
+Regardless of license tier, you may **NOT**, without prior written permission
+from GanZnosuy:
+
+1. **No Competing Products or Repackaged Distribution:** Copy, fork, modify,
+   rebrand, mirror, or redistribute this Software (in whole or in part) to offer
+   a competing, derivative, or repackaged product or service.
+2. **No Unauthorized Commercialization:** Sell, rent, lease, sublicense, or
+   re-license this Software or any derivative work.
+3. **No Circumvention or Tampering:** Strip, patch, bypass, disable, or tamper
+   with Ed25519 license verification, HWID binding or lockout enforcement, daily
+   usage limits, or advertising/sponsor modules.
+4. **Preserve Attribution:** Remove or alter copyright notices, author credit,
+   or this License file.
+
+---
+
+## 4. Contributions
+
+By submitting a pull request, patch, or issue to the official repository, you
+grant GanZnosuy a perpetual, worldwide, royalty-free, irrevocable license to
+use, modify, distribute, and relicense your contribution under these terms or
+any future license adopted for the project.
+
+---
+
+## 5. Warranty Disclaimer & Limitation of Liability
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL
+GANZNOSUY BE LIABLE FOR ANY CLAIM, DAMAGES, ACCOUNT RESTRICTIONS, OR OTHER
+LIABILITY ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE.
+
+---
+
+## 6. Prior Commits
+
+Commits published prior to the adoption of this license remain governed by the
+terms in effect at the time of those commits. All current and future releases
+are governed exclusively by the **In-Discord Quest Helper License** above.

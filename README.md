@@ -8,7 +8,7 @@ Không cần mở app rời · Không cần paste code vào DevTools Console · 
 [![Website](https://img.shields.io/badge/Website-Live%20Demo%20%26%20Pricing-5865f2)](https://ganznosuy.github.io/in-discord-quest-helper/)
 [![Windows Installer](https://img.shields.io/badge/Windows-1--Click%20Setup-10b981?logo=windows)](https://github.com/GanZnosuy/in-discord-quest-helper/releases/latest/download/DiscordQuestHelper-Setup.bat)
 [![Mobile Plugin](https://img.shields.io/badge/Mobile-Revenge%20%2F%20Bunny%20%2F%20Vendetta-a855f7)](https://ganznosuy.github.io/in-discord-quest-helper/mobile-plugin/)
-[![License: Source-Available](https://img.shields.io/badge/License-Source--Available%20(Personal%20Use)-orange)](./LICENSE)
+[![License: Free / Pro & Company](https://img.shields.io/badge/License-Free%20%2F%20Pro%20%26%20Company-orange)](./LICENSE)
 
 ---
 
@@ -217,10 +217,12 @@ in-discord-quest-helper/
 
 ---
 
-## 5. Mô hình Pro, Quảng cáo & Giấy phép
+## 5. Phiên bản Free / Pro & Giấy phép
 
-- **Website & công cụ ước tính doanh thu**: https://ganznosuy.github.io/in-discord-quest-helper/
-- **Quảng cáo sạch & Google AdSense**: bản Free giới hạn **5 nhiệm vụ/ngày**, hiển thị 1 banner tĩnh ở footer và có tỉ lệ (`35%`, cooldown `120s`) tạm dừng ngắn giữa nhiệm vụ kèm nút mở trang [`docs/ad-break.html`](./docs/ad-break.html) (nơi gắn mã Google AdSense hợp lệ trên domain của bạn — *không nhúng trực tiếp AdSense vào `discord.com` vì bị CSP chặn và vi phạm ToS Google*). Cấu hình qua [`docs/ads.json`](./docs/ads.json).
-- **Định hướng gói Pro**: đề xuất `29.000đ/tháng` · `69.000đ/3 tháng` · `149.000đ trọn đời` (quốc tế `$2/tháng` · `$9 trọn đời`) — **không giới hạn quest/ngày**, **tự động hoàn thành `ACHIEVEMENT_IN_ACTIVITY` (Mốc Activity)**, tắt 100% quảng cáo & ngắt quãng, Webhook Telegram/Discord, thống kê Orbs & hỗ trợ ưu tiên.
-- **Giấy phép mới**: đã chuyển từ MIT sang **[GanZnosuy Source-Available License v1.0](./LICENSE)** (cho phép xem code kiểm chứng bảo mật và dùng cá nhân miễn phí; nghiêm cấm bán lại, phân phối lại bản sửa đổi, hoặc tắt quảng cáo/vượt khóa Pro khi chưa có sự đồng ý bằng văn bản).
+- **Website giới thiệu & tải về**: https://ganznosuy.github.io/in-discord-quest-helper/
+- **Phiên bản Free**: giới hạn **5 nhiệm vụ/ngày**, có quãng nghỉ quảng cáo nâng cấp Pro `15s` giữa nhiệm vụ.
+- **Phiên bản Pro**: đề xuất `29.000đ/tháng` · `69.000đ/3 tháng` · `149.000đ trọn đời` (quốc tế `$2/tháng` · `$9 trọn đời`) — **không giới hạn quest/ngày**, **tự động hoàn thành `ACHIEVEMENT_IN_ACTIVITY` (Mốc Activity)**, tắt 100% quảng cáo & chờ đợi, kích hoạt bằng khóa **Ed25519 + HWID**.
+- **Giấy phép ([LICENSE](./LICENSE))**: mô hình hai tầng theo phong cách **Remotion License**:
+  - **Free License**: miễn phí cho cá nhân, phi lợi nhuận, đánh giá/giáo dục và nhóm nhỏ tối đa **3 người**.
+  - **Pro & Company License**: bắt buộc khi mở khóa tính năng Pro, đội nhóm/doanh nghiệp **> 3 người** hoặc mục đích thương mại. Nghiêm cấm sao chép tạo sản phẩm cạnh tranh, bán lại, xóa ghi công hoặc bypass cơ chế bản quyền.
 - **Bảo mật & ToS**: toàn bộ request chạy cục bộ trong phiên Discord của bạn, không gửi token hay dữ liệu cá nhân ra ngoài. Tự động hóa nhiệm vụ có thể trái Điều khoản dịch vụ (ToS) của Discord — người dùng tự chịu trách nhiệm khi sử dụng.

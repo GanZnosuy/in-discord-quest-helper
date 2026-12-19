@@ -593,7 +593,7 @@
         <a href="#features">Tính năng</a>
         <a href="#install">Cài đặt</a>
         <a href="#pro">Gói Pro</a>
-        <a href="#sponsor">Doanh thu</a>
+        <a href="#license">Giấy phép</a>
         <a href="#faq">FAQ</a>
       </nav>
       <a class="btn btn-primary btn-sm" href="#install">Tải ngay</a>
@@ -605,7 +605,7 @@
     <section class="hero" style="border-top:0">
       <div class="container">
         <div class="hero-top" data-reveal>
-          <div class="eyebrow"><span class="pulse"></span>v1.3.1 · Mô hình 3D tương tác · PC &amp; Mobile</div>
+          <div class="eyebrow"><span class="pulse"></span>v1.3.1 · Windows Desktop &amp; Mobile Plugin</div>
           <h1>Cày nhiệm vụ Discord <span class="grad">ngay trên máy tính &amp; điện thoại</span></h1>
           <p class="hero-sub">Tích hợp thẳng vào Discord Desktop (Windows 1-click) và Discord Mod trên Android/iOS (Revenge, Bunny, Kettu, Vendetta). Không mở tool rời, không lộ token, tự vá sau mỗi lần update.</p>
           <div class="hero-ctas">
@@ -615,8 +615,8 @@
           </div>
           <div class="trust-row">
             <span>✓ 0 token gửi ra ngoài</span>
-            <span>✓ Source-Available License</span>
-            <span>✓ 10/10 test tự động pass</span>
+            <span>✓ Free cho cá nhân &amp; nhóm ≤ 3 người</span>
+            <span>✓ Cài đặt trong 30 giây</span>
           </div>
         </div>
 
@@ -863,7 +863,7 @@
               <p>Mọi request chạy cục bộ trong phiên Discord sẵn có của chính bạn. Trên Windows, installer sao lưu file gốc <code>index.js.orig</code> và gắn guard nhẹ để không mất hook khi Discord tự cập nhật.</p>
               <ul class="sc-list">
                 <li>✓ Không webhook ẩn, không gửi cookie ra server ngoài</li>
-                <li>✓ Quảng cáo tĩnh sạch từ <code>ads.json</code>, tắt hoàn toàn ở bản Pro</li>
+                <li>✓ Không pop-up độc hại, tắt 100% quảng cáo ở bản Pro</li>
                 <li>✓ Gỡ cài đặt 1 chạm khôi phục Discord nguyên bản</li>
               </ul>
             </div>
@@ -885,7 +885,7 @@
           <div class="fcard" data-reveal style="--d:120ms"><div class="ficon">🛡️</div><h3>Chống mất hook</h3><p>Hỗ trợ cả <code>Stable</code>, <code>PTB</code>, <code>Canary</code> và tự vá lại thư mục <code>app-1.0.xxxx</code> mới.</p></div>
           <div class="fcard" data-reveal style="--d:180ms"><div class="ficon">🔮</div><h3>Theo dõi Orbs trực tiếp</h3><p>Cập nhật số dư Orbs ngay trong header panel và mở nhanh trang nhận thưởng Quest Home.</p></div>
           <div class="fcard" data-reveal style="--d:240ms"><div class="ficon">📱</div><h3>Hỗ trợ Mobile Mod</h3><p>Tương thích Revenge, Bunny, Kettu và Vendetta qua 1 URL GitHub Pages HTTPS duy nhất.</p></div>
-          <div class="fcard" data-reveal style="--d:300ms"><div class="ficon">🔒</div><h3>Source-Available License</h3><p>Mở mã nguồn để tự kiểm tra bảo mật, khóa quyền sao chép bán lại thương mại trái phép.</p></div>
+          <div class="fcard" data-reveal style="--d:300ms"><div class="ficon">🔒</div><h3>Bảo vệ bản quyền Ed25519</h3><p>Xác thực chữ ký số theo mã HWID thiết bị, miễn phí cho cá nhân &amp; nhóm nhỏ dưới 3 người.</p></div>
         </div>
       </div>
     </section>
@@ -981,43 +981,40 @@
               <li><span class="ok">✓</span> Webhook Discord / Telegram khi xong quest</li>
               <li><span class="ok">✓</span> Biểu đồ tích lũy Orbs &amp; hỗ trợ ưu tiên</li>
             </ul>
-            <button class="btn btn-primary" type="button" id="open-pro-modal">Kích hoạt / Mở bán Pro</button>
+            <button class="btn btn-primary" type="button" id="open-pro-modal">Nâng cấp &amp; Kích hoạt Pro</button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Sponsor Revenue Calculator -->
-    <section id="sponsor">
+    <!-- Remotion-style Dual-Tier License -->
+    <section id="license">
       <div class="container">
         <div class="sec-head" data-reveal>
-          <div class="sec-kicker">Bài toán doanh thu</div>
-          <h2>Ước tính thu nhập từ Sponsor + Pro</h2>
-          <p class="sec-sub">Chỉnh 1 file <code>docs/ads.json</code> trên GitHub để đổi banner toàn hệ thống PC &amp; Mobile mà không cần người dùng cài lại app.</p>
+          <div class="sec-kicker">Giấy phép</div>
+          <h2>Minh bạch như giấy phép Remotion</h2>
+          <p class="sec-sub">Miễn phí cho cá nhân, phi lợi nhuận và nhóm nhỏ (≤ 3 người). Gói trả phí áp dụng cho tính năng Pro, tổ chức lớn hơn hoặc mục đích thương mại.</p>
         </div>
-        <div class="calc-grid">
-          <div class="calc-card" data-reveal="left">
-            <div class="slider-row">
-              <label><span>Người dùng hoạt động / tháng</span><b id="lbl-users">2,000</b></label>
-              <input type="range" id="in-users" min="200" max="20000" step="200" value="2000" />
-            </div>
-            <div class="slider-row">
-              <label><span>Tỷ lệ nâng cấp Pro (%)</span><b id="lbl-conv">3.0%</b></label>
-              <input type="range" id="in-conv" min="0.5" max="12" step="0.5" value="3" />
-            </div>
-            <div class="slider-row" style="margin-bottom:0">
-              <label><span>Số slot tài trợ tĩnh (250kđ / slot)</span><b id="lbl-slots">2 slot</b></label>
-              <input type="range" id="in-slots" min="0" max="6" step="1" value="2" />
-            </div>
+        <div class="pricing-grid">
+          <div class="pcard" data-reveal="left">
+            <div class="phead"><h3 style="margin:0;font-size:19px">Free License</h3><span class="tier-badge">CÁ NHÂN</span></div>
+            <ul class="plist" style="margin-bottom:14px">
+              <li><span class="ok">✓</span> Cá nhân dùng phi thương mại trên thiết bị riêng</li>
+              <li><span class="ok">✓</span> Nhóm / dự án nhỏ tối đa <b>3 người</b></li>
+              <li><span class="ok">✓</span> Tổ chức phi lợi nhuận, giáo dục &amp; kiểm tra bảo mật</li>
+              <li><span class="no">–</span> Không cần đăng ký — tải về là dùng ngay</li>
+            </ul>
+            <a class="btn btn-ghost btn-sm" href="https://github.com/GanZnosuy/in-discord-quest-helper/blob/main/LICENSE" style="align-self:flex-start">Đọc toàn văn LICENSE ↗</a>
           </div>
-          <div class="calc-card" data-reveal="right">
-            <div style="font-size:12.5px;color:var(--sub);font-weight:700">DOANH THU DỰ KIẾN / THÁNG</div>
-            <div class="rev-big" id="rev-total">2.240.000đ</div>
-            <div class="rev-split">
-              <div><span>Từ gói Pro (TB 29.000đ/user/tháng)</span><b id="rev-pro">1.740.000đ</b></div>
-              <div><span>Từ Sponsor banner tĩnh</span><b id="rev-ads">500.000đ</b></div>
-              <div><span>Chi phí server (Cloudflare Workers Free)</span><b style="color:var(--green)">0đ</b></div>
-            </div>
+          <div class="pcard" data-reveal="right" style="border-color:rgba(167,139,250,0.4)">
+            <div class="phead"><h3 style="margin:0;font-size:19px">Pro &amp; Company License</h3><span class="ptag">THƯƠNG MẠI</span></div>
+            <ul class="plist" style="margin-bottom:14px">
+              <li><span class="ok">✓</span> Mở khóa tính năng Pro qua khóa chữ ký số <b>Ed25519 + HWID</b></li>
+              <li><span class="ok">✓</span> Bắt buộc cho doanh nghiệp / đội nhóm <b>&gt; 3 người</b></li>
+              <li><span class="ok">✓</span> Cấm sao chép tạo sản phẩm cạnh tranh, bán lại hoặc bypass</li>
+              <li><span class="ok">✓</span> Cấm xóa ghi công tác giả hoặc chỉnh sửa cơ chế bản quyền</li>
+            </ul>
+            <button class="btn btn-primary btn-sm" type="button" onclick="document.getElementById('pro-modal').classList.add('open')" style="align-self:flex-start">Hướng dẫn kích hoạt Pro</button>
           </div>
         </div>
       </div>
@@ -1032,12 +1029,12 @@
         </div>
         <div class="faq">
           <details open>
-            <summary>Giấy phép mới (GanZnosuy Source-Available v1.0) khác MIT thế nào?</summary>
-            <p>Vẫn cho phép xem code kiểm chứng bảo mật và dùng cá nhân miễn phí, nhưng <b>cấm bán lại, phân phối bản sửa đổi, hoặc tắt quảng cáo / vượt khóa Pro</b> nếu không có văn bản cho phép từ tác giả.</p>
+            <summary>Giấy phép của In-Discord Quest Helper hoạt động thế nào?</summary>
+            <p>Thiết kế theo mô hình hai tầng giống <b>Remotion License</b>: miễn phí cho cá nhân, tổ chức phi lợi nhuận và nhóm tối đa 3 người (Free tier). Cần giấy phép Pro / Company khi mở khóa tính năng Pro, sử dụng cho đội ngũ &gt; 3 người hoặc mục đích thương mại. Nghiêm cấm sao chép bán lại hoặc bypass bản quyền.</p>
           </details>
           <details>
-            <summary>Quảng cáo trong app có pop-up hoặc redirect không?</summary>
-            <p>Không. Chỉ có 1 thanh banner tĩnh rất nhỏ ở đáy bảng điều khiển đọc từ <code>docs/ads.json</code>, tự tắt hoàn toàn ở chế độ Pro.</p>
+            <summary>Bản Free và bản Pro khác nhau những gì?</summary>
+            <p>Bản Free giới hạn <b>5 nhiệm vụ/ngày</b> và có quãng nghỉ quảng cáo nâng cấp Pro 15 giây giữa nhiệm vụ. Bản Pro chạy <b>không giới hạn (∞)</b>, tắt sạch quảng cáo và mở khóa tự động <b>Mốc Activity (ACHIEVEMENT_IN_ACTIVITY)</b>.</p>
           </details>
           <details>
             <summary>App có gửi token Discord đi nơi khác không?</summary>
@@ -1056,13 +1053,13 @@
     <div class="container foot-grid">
       <div>
         <b style="color:var(--text)">© 2026 GanZnosuy — In-Discord Quest Helper</b>
-        <div style="margin-top:4px">Giấy phép: <a href="https://github.com/GanZnosuy/in-discord-quest-helper/blob/main/LICENSE" style="color:var(--violet)">GanZnosuy Source-Available License v1.0</a> · Tự động hóa có thể trái ToS Discord.</div>
+        <div style="margin-top:4px">Giấy phép: <a href="https://github.com/GanZnosuy/in-discord-quest-helper/blob/main/LICENSE" style="color:var(--violet)">In-Discord Quest Helper License (Free / Pro &amp; Company)</a> · Tự động hóa có thể trái ToS Discord.</div>
       </div>
       <div class="foot-links">
         <a href="https://github.com/GanZnosuy/in-discord-quest-helper">GitHub</a>
         <a href="https://github.com/GanZnosuy/in-discord-quest-helper/releases/latest">Releases</a>
         <a href="./mobile-plugin/">Mobile Plugin</a>
-        <a href="./ads.json">ads.json</a>
+        <a href="#license">Giấy phép</a>
       </div>
     </div>
   </footer>
@@ -1070,18 +1067,18 @@
   <!-- Back to top button with circular progress ring -->
   <button id="to-top" type="button" aria-label="Kéo lên đầu trang" title="Lên đầu trang"><span>↑</span></button>
 
-  <!-- Pro Modal -->
+  <!-- Pro Activation Modal -->
   <div class="modal-bg" id="pro-modal" role="dialog" aria-modal="true" aria-labelledby="pm-title">
     <div class="modal">
-      <h3 id="pm-title">🚀 Lộ trình mở bán gói Pro</h3>
-      <p>Hệ thống đã sẵn sàng khung License &amp; Sponsor (<code>docs/ads.json</code>). 3 bước để mở bán tự động:</p>
+      <h3 id="pm-title">👑 Kích hoạt bản quyền Pro</h3>
+      <p>Bản quyền Pro được xác thực bằng chữ ký số <b>Ed25519</b> gắn riêng cho thiết bị của bạn:</p>
       <ol style="padding-left:18px;color:var(--sub);font-size:13.8px;line-height:1.65;margin:0 0 16px">
-        <li>Tạo sản phẩm trên <b>LemonSqueezy / Gumroad</b> hoặc mã <b>VietQR / SePay</b>.</li>
-        <li>Dựng 1 <b>Cloudflare Worker (Free tier)</b> kiểm tra key và trả <code>{ valid: true }</code>.</li>
-        <li>Điền URL vào <code>licenseEndpoint</code> trong <code>docs/ads.json</code> và thay link thanh toán tại nút này.</li>
+        <li>Mở Discord Desktop → nhấn <b>Ctrl + Shift + Q</b> → bấm vào nút <b>🔑 0/5 hôm nay</b> để xem và <b>Copy HWID</b> (<code>IDQH-XXXX-XXXX-XXXX</code>).</li>
+        <li>Gửi mã HWID cho tác giả qua GitHub / kênh hỗ trợ để nhận khóa kích hoạt Pro (theo tháng hoặc trọn đời).</li>
+        <li>Dán khóa <code>IDQH1...</code> vào ô kích hoạt trong app để mở khóa ngay <b>PRO ∞</b>.</li>
       </ol>
       <div style="display:flex;justify-content:flex-end;gap:8px">
-        <a class="btn btn-ghost btn-sm" href="https://github.com/GanZnosuy/in-discord-quest-helper/blob/main/docs/ads.json">Xem ads.json</a>
+        <a class="btn btn-ghost btn-sm" href="https://github.com/GanZnosuy/in-discord-quest-helper/issues/new">Liên hệ qua GitHub</a>
         <button class="btn btn-primary btn-sm" type="button" id="close-pro-modal">Đóng</button>
       </div>
     </div>
@@ -1280,24 +1277,6 @@
         b.classList.add('active'); curCur = b.dataset.cur; updatePrice();
       });
     });
-
-    // Revenue calc
-    const fmtVnd = (n) => Math.round(n).toLocaleString('vi-VN') + 'đ';
-    function calcRev() {
-      const users = Number(document.getElementById('in-users').value);
-      const conv = Number(document.getElementById('in-conv').value);
-      const slots = Number(document.getElementById('in-slots').value);
-      const revPro = users * (conv / 100) * 29000;
-      const revAds = slots * 250000;
-      document.getElementById('lbl-users').textContent = users.toLocaleString('vi-VN');
-      document.getElementById('lbl-conv').textContent = conv.toFixed(1) + '%';
-      document.getElementById('lbl-slots').textContent = slots + ' slot';
-      document.getElementById('rev-pro').textContent = fmtVnd(revPro);
-      document.getElementById('rev-ads').textContent = fmtVnd(revAds);
-      document.getElementById('rev-total').textContent = fmtVnd(revPro + revAds);
-    }
-    ['in-users', 'in-conv', 'in-slots'].forEach((id) => document.getElementById(id).addEventListener('input', calcRev));
-    calcRev();
 
     // Modal
     const modal = document.getElementById('pro-modal');
