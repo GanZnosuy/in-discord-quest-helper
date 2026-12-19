@@ -37,18 +37,44 @@ Chọn một trong hai cách:
   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/GanZnosuy/in-discord-quest-helper/main/install.ps1))) -Uninstall
   ```
 
-## Kiểm thử
+## Cài đặt trên Mobile (Revenge / Bunny / Kettu / Vendetta)
+
+Dành cho **Discord Mod trên Android / iOS** (chạy trực tiếp ngay trong app Discord mobile):
+
+1. Mở Discord mod → **Settings → Plugins → dấu (`+`)**.
+2. Dán link plugin sau:
+   ```text
+   https://ganznosuy.github.io/in-discord-quest-helper/mobile-plugin/
+   ```
+3. Bật plugin **Discord Quest Helper**.
+4. Mở **Settings của plugin** để dùng giao diện điều khiển (hoặc gõ **`/quests`** trong chat với tùy chọn `status` / `run` / `stop`).
+
+### Hỗ trợ trên Mobile
+- `WATCH_VIDEO` & `WATCH_VIDEO_ON_MOBILE` (tối đa 3 video song song)
+- `PLAY_ACTIVITY`
+- `PLAY_ON_DESKTOP` / `STREAM_ON_DESKTOP` (thử qua HTTP heartbeat fallback; tự bỏ qua và báo rõ nếu Discord yêu cầu client Desktop)
+- **Tự canh 24/7** (tự quét mỗi 15 phút), hiển thị số dư **Orbs**, thông báo **Toast**, nút mở **Quest Home**.
+
+Build lại bản mobile sau khi sửa code:
+```bash
+node mobile-plugin/build.mjs
+node --test mobile-plugin/tests/test_mobile_plugin.mjs
+```
+
+## Kiểm thử (PC)
 ```bash
 node --test tests/test_in_discord_quest_helper.mjs
 ```
 
 ## Cấu trúc repo
 - `DiscordQuestHelper-Setup.bat` — File cài đặt 1-click cho người dùng Windows
-- `install.ps1` — Script cài đặt / cập nhật / gỡ cài đặt từ xa
+- `install.ps1` — Script cài đặt / cập nhật / gỡ cài đặt từ xa (Windows)
 - `discord_core_hook.js` — Hook Electron main process (nạp payload an toàn + hot-reload)
-- `in_discord_quest_helper.js` — Giao diện và engine auto-quest chạy trong Discord
+- `in_discord_quest_helper.js` — Giao diện và engine auto-quest chạy trong Discord Desktop
 - `install_discord_hook.ps1` — Patch `discord_desktop_core/index.js` (hỗ trợ Stable/PTB/Canary)
 - `uninstall_discord_hook.ps1` — Khôi phục `index.js` gốc và gỡ auto-repatch helper
+- `mobile-plugin/` — Mã nguồn, script build & test plugin cho Revenge / Bunny / Kettu / Vendetta
+- `docs/mobile-plugin/` — Bundle `manifest.json` & `index.js` host trực tiếp qua GitHub Pages
 - `tests/test_in_discord_quest_helper.mjs` — Bộ test tự động (Node test runner)
 
 ## Lưu ý

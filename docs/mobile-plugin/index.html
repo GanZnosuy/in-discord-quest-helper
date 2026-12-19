@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Discord Quest Helper — Mobile Plugin</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #111218; color: #f2f3f5; display: flex; justify-content: center; padding: 32px 16px; }
+    .card { max-width: 560px; width: 100%; background: #1a1c26; border: 1px solid #2a2d3d; border-radius: 16px; padding: 24px; }
+    h1 { margin: 0 0 8px; font-size: 22px; }
+    p { color: #9ea5b5; line-height: 1.5; }
+    code { display: block; background: #0e0f14; border: 1px solid #2a2d3d; border-radius: 10px; padding: 12px; color: #a5b4fc; word-break: break-all; margin: 12px 0; }
+    button { background: #5865f2; color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font-weight: 700; cursor: pointer; }
+    small { color: #6d7485; display: block; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>🎯 Discord Quest Helper (Mobile)</h1>
+    <p>Dán link dưới đây vào <b>Revenge / Bunny / Kettu / Vendetta → Settings → Plugins → dấu (+)</b>:</p>
+    <code id="url">https://ganznosuy.github.io/in-discord-quest-helper/mobile-plugin/</code>
+    <button onclick="navigator.clipboard.writeText(document.getElementById('url').textContent).then(()=>this.textContent='Đã sao chép ✓')">Sao chép link plugin</button>
+    <p style="margin-top:16px">Sau khi cài xong, mở phần <b>Settings của plugin</b> để dùng giao diện điều khiển hoặc gõ <code>/quests</code> trong chat.</p>
+    <small>SHA-256: 569dfa7a4d63d945a94ec328092cee102db033bcbeb580ac9cab973054fa9c29</small>
+  </div>
+</body>
+</html>
