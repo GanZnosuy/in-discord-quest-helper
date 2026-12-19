@@ -27,7 +27,10 @@
     } catch (_) {}
   }
 
-  const fastCfg = (typeof window === 'object' && window && window[TEST_TIMING_SYM]) || null;
+  const isDiscordNativeHost = Boolean(typeof window === 'object' && window && window.DiscordNative);
+  const rawTestTimings = (typeof window === 'object' && window && window[TEST_TIMING_SYM]) || null;
+  const fastCfg = isDiscordNativeHost ? null : rawTestTimings;
+  let pendingTamperReason = isDiscordNativeHost && rawTestTimings ? 'test_timings_injection' : '';
   const TIMINGS = {
     enrollSpacingMs: (fastCfg && fastCfg.enrollSpacingMs) || 1650,
     videoSpeedSec: 10,
@@ -80,6 +83,19 @@
     autoPilot: false,
     autoPilotTimer: null,
     achievementBypass: true,
+    licenseDrawerOpen: false,
+    licenseInputMsg: '',
+    sec: {
+      hwid: fastCfg ? 'IDQH-0000-TEST-0000' : 'IDQH-LOCAL-INIT',
+      locked: false,
+      lockReason: '',
+      strikes: 0,
+      maxStrikes: 5,
+      pro: false,
+      plan: 'FREE',
+      exp: 0,
+      dailyCount: 0,
+    },
     adBreak: null, // { questName, remainingSec, url }
     lastAdBreakAt: 0,
     gameConcurrency: 1,
@@ -1292,6 +1308,7 @@
   }
 
   async function addSpoofEntry(spoofKey, appId, appName, isStream = false, questId = null, isCancelled = null) {
+    if (isHwidLocked()) throw new Error(state.sec.lockReason || 'Thiết bị đã bị khóa HWID');
     const mods = discoverModules();
     if (!mods || !mods.RunningGameStore) throw new Error('RunningGameStore không khả dụng trên bản Discord này');
 
@@ -2133,6 +2150,12 @@
   }
 
   function enqueueQuestById(questId, clearSkip = true) {
+    checkHoneypotTamper();
+    if (isHwidLocked()) {
+      state.statusText = `🔒 ${state.sec.lockReason || 'Thiết bị đã bị khóa HWID do can thiệp bản quyền'}`;
+      renderUI();
+      return false;
+    }
     const id = String(questId);
     if (clearSkip) state.skippedQuests.delete(id);
     if (state.activeTasks.has(id) || getQueuePositionInfo(id)) return false;
@@ -2194,6 +2217,12 @@
   }
 
   async function runAllPendingQuests() {
+    checkHoneypotTamper();
+    if (isHwidLocked()) {
+      state.statusText = `🔒 ${state.sec.lockReason || 'Thiết bị đã bị khóa HWID do can thiệp bản quyền'}`;
+      renderUI();
+      return;
+    }
     if (state.sweepRunning) return;
     state.sweepRunning = true;
     state.continuousMode = true;
@@ -2552,18 +2581,27 @@
       orbs.textContent = `🔮 ${state.orbsBalance} Orbs`;
       titleWrap.appendChild(orbs);
     }
-    const quotaTag = document.createElement('span');
+    const quotaTag = document.createElement('button');
+    quotaTag.type = 'button';
     quotaTag.className = 'agy-qh-quota';
-    if (isProActive()) {
-      quotaTag.style.cssText = 'font-size:10px;font-weight:800;padding:2px 6px;border-radius:999px;background:linear-gradient(135deg,#a78bfa,#5865f2);color:#fff;';
-      quotaTag.textContent = 'PRO ∞';
+    if (isHwidLocked()) {
+      quotaTag.style.cssText = 'cursor:pointer;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(239,68,68,.3);color:#fecaca;border:1px solid #ef4444;';
+      quotaTag.textContent = '🔒 KHÓA HWID';
+    } else if (isProActive()) {
+      quotaTag.style.cssText = 'cursor:pointer;font-size:10px;font-weight:800;padding:2px 7px;border-radius:999px;background:linear-gradient(135deg,#a78bfa,#5865f2);color:#fff;border:0;';
+      quotaTag.textContent = '🔑 PRO ∞';
     } else {
       const used = getDailyQuestCount();
       const lim = getFreeDailyLimit();
-      quotaTag.style.cssText = `font-size:10px;font-weight:700;padding:2px 6px;border-radius:999px;background:${used >= lim ? 'rgba(239,68,68,.24)' : 'rgba(255,255,255,.09)'};color:${used >= lim ? '#fca5a5' : '#cbd5e1'};border:1px solid rgba(255,255,255,.12);`;
-      quotaTag.textContent = `Hôm nay ${used}/${lim}`;
-      quotaTag.title = `Bản Free giới hạn ${lim} nhiệm vụ/ngày. Nâng cấp Pro để chạy không giới hạn & tắt quảng cáo.`;
+      quotaTag.style.cssText = `cursor:pointer;font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:${used >= lim ? 'rgba(239,68,68,.24)' : 'rgba(255,255,255,.09)'};color:${used >= lim ? '#fca5a5' : '#cbd5e1'};border:1px solid rgba(255,255,255,.16);`;
+      quotaTag.textContent = `🔑 ${used}/${lim} hôm nay`;
+      quotaTag.title = 'Bấm để xem mã HWID hoặc nhập khóa kích hoạt Pro';
     }
+    quotaTag.addEventListener('click', () => {
+      state.licenseDrawerOpen = !state.licenseDrawerOpen;
+      state.lastRenderSig = '';
+      renderUI();
+    });
     titleWrap.appendChild(quotaTag);
     const closeBtn = document.createElement('button');
     closeBtn.className = 'agy-qh-btn';
@@ -2652,6 +2690,50 @@
     autoLbl.append(autoChk, autoTxt);
     bar.appendChild(autoLbl);
     panel.appendChild(bar);
+
+    // 2b. Collapsible HWID & Ed25519 License Activation Drawer
+    if (state.licenseDrawerOpen && !isHwidLocked()) {
+      const licBox = document.createElement('div');
+      licBox.style.cssText = 'padding:9px 10px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(88,101,242,.09);display:grid;gap:6px;font-size:11px;';
+      const hwidRow = document.createElement('div');
+      hwidRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;color:#cbd5e1;';
+      const hwidTxt = document.createElement('span');
+      hwidTxt.textContent = `HWID: ${state.sec.hwid} • Trạng thái: ${isProActive() ? 'PRO (' + state.sec.plan + ')' : 'FREE'}`;
+      const copyHwidBtn = document.createElement('button');
+      copyHwidBtn.className = 'agy-qh-btn';
+      copyHwidBtn.style.cssText = 'padding:2px 7px;font-size:10px;';
+      copyHwidBtn.textContent = 'Copy HWID';
+      copyHwidBtn.addEventListener('click', () => {
+        try { navigator.clipboard.writeText(state.sec.hwid); copyHwidBtn.textContent = 'Đã copy ✓'; } catch (_) {}
+      });
+      hwidRow.append(hwidTxt, copyHwidBtn);
+      licBox.appendChild(hwidRow);
+
+      if (!isProActive()) {
+        const inpRow = document.createElement('div');
+        inpRow.style.cssText = 'display:flex;gap:6px;';
+        const licInp = document.createElement('input');
+        licInp.className = 'agy-qh-inp';
+        licInp.placeholder = 'Dán khóa bản quyền Ed25519 (IDQH1....)';
+        licInp.style.cssText = 'flex:1;padding:5px 8px;font-size:11px;';
+        const actBtn = document.createElement('button');
+        actBtn.className = 'agy-qh-btn primary';
+        actBtn.style.cssText = 'padding:5px 10px;font-size:11px;';
+        actBtn.textContent = 'Kích hoạt';
+        actBtn.addEventListener('click', () => {
+          activateLicenseKey(licInp.value).catch(() => {});
+        });
+        inpRow.append(licInp, actBtn);
+        licBox.appendChild(inpRow);
+
+        const warn = document.createElement('div');
+        warn.style.cssText = 'font-size:10px;color:#fca5a5;';
+        const rem = Math.max(0, (state.sec.maxStrikes || 5) - (state.sec.strikes || 0));
+        warn.textContent = state.licenseInputMsg || `⚠ Bảo vệ chống bypass: còn ${rem}/${state.sec.maxStrikes || 5} lượt thử trước khi khóa HWID thiết bị.`;
+        licBox.appendChild(warn);
+      }
+      panel.appendChild(licBox);
+    }
 
     // 3. Tabs
     const tabs = document.createElement('div');
@@ -2812,6 +2894,34 @@
     panel.appendChild(list);
     list.scrollTop = prevScrollTop;
 
+    // 4b. Full-Panel RED HWID Lockout Overlay (permanent anti-bypass enforcement)
+    if (isHwidLocked()) {
+      const lk = document.createElement('div');
+      lk.className = 'agy-qh-hwid-locked';
+      lk.style.cssText = 'position:absolute;inset:42px 0 0 0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:22px;background:radial-gradient(circle at 50% 0%,rgba(239,68,68,.35),rgba(12,13,20,.98) 62%);backdrop-filter:blur(12px);border-radius:0 0 14px 14px;';
+      const lkBadge = document.createElement('div');
+      lkBadge.style.cssText = 'font-size:11px;font-weight:900;letter-spacing:.7px;padding:4px 12px;border-radius:999px;background:#ef4444;color:#fff;margin-bottom:10px;';
+      lkBadge.textContent = '🔒 THIẾT BỊ ĐÃ BỊ KHÓA HWID';
+      const lkTitle = document.createElement('div');
+      lkTitle.style.cssText = 'font-size:18px;font-weight:900;color:#fecaca;margin-bottom:8px;';
+      lkTitle.textContent = 'Phát hiện cố gắng Bypass / Giả mạo bản quyền';
+      const lkSub = document.createElement('div');
+      lkSub.style.cssText = 'font-size:12px;color:#cbd5e1;max-width:330px;line-height:1.5;margin-bottom:14px;';
+      lkSub.textContent = state.sec.lockReason || 'Thiết bị này đã vượt quá giới hạn bảo mật và bị vô hiệu hóa toàn bộ tính năng Quest Helper.';
+      const lkCode = document.createElement('div');
+      lkCode.style.cssText = 'font-family:monospace;font-size:12.5px;font-weight:800;padding:8px 14px;border-radius:8px;background:rgba(0,0,0,.45);border:1px solid rgba(239,68,68,.5);color:#fca5a5;margin-bottom:12px;';
+      lkCode.textContent = `HWID: ${state.sec.hwid}`;
+      const lkCopy = document.createElement('button');
+      lkCopy.className = 'agy-qh-btn';
+      lkCopy.style.cssText = 'padding:7px 14px;font-size:11.5px;';
+      lkCopy.textContent = 'Sao chép HWID để liên hệ hỗ trợ';
+      lkCopy.addEventListener('click', () => {
+        try { navigator.clipboard.writeText(state.sec.hwid); lkCopy.textContent = 'Đã sao chép HWID ✓'; } catch (_) {}
+      });
+      lk.append(lkBadge, lkTitle, lkSub, lkCode, lkCopy);
+      panel.appendChild(lk);
+    }
+
     // 5. BIG Full-Panel Pro Upgrade Interstitial Overlay (Free tier only, 15s mandatory wait)
     if (state.adBreak && !isProActive()) {
       const ov = document.createElement('div');
@@ -2908,17 +3018,23 @@
     panel.appendChild(ft);
   }
 
-  // ==================== SPONSOR / PRO CONFIG (DYNAMIC, ZERO POPUP) ====================
+  // ==================== ED25519 LICENSE, HWID LOCKOUT & SPONSOR CONFIG ====================
   const SPONSOR_URL = 'https://ganznosuy.github.io/in-discord-quest-helper/ads.json';
   const SPONSOR_CACHE_KEY = 'agy_ui_qhub_sponsor_v1';
-  const LICENSE_KEY_STORAGE = 'agy_ui_qhub_license_v1';
+  const HONEYPOT_STORAGE_KEY = 'agy_ui_qhub_license_v1_active';
+  const SEC_FALLBACK_KEY = 'agy_ui_qhub_sec_v2';
+  const PUBLIC_SPKI_B64 = 'MCowBQYDK2VwAyEAKXnseICS2jXP4JUV6RkTTwKfcC75B8tzi9Uog/KpoB0=';
+  const MAX_BYPASS_STRIKES = 5;
+
   const DEFAULT_SPONSOR = {
     enabled: true,
     label: 'PRO',
-    text: 'Pro: Tự động Mốc Activity · Không giới hạn quest/ngày · Tắt sạch quảng cáo',
-    cta: 'Xem gói Pro ↗',
+    text: '👑 Nâng cấp Pro: Tự động Mốc Activity · Không giới hạn quest/ngày · Tắt sạch quảng cáo',
+    cta: 'Nâng cấp Pro ↗',
     url: 'https://ganznosuy.github.io/in-discord-quest-helper/#pro',
     freeDailyLimit: 5,
+    maxBypassStrikes: 5,
+    blockedHwids: [],
     interstitial: {
       enabled: true,
       chance: 0.45,
@@ -2932,10 +3048,256 @@
   };
   let sponsorLoaded = false;
   let sponsorConfig = DEFAULT_SPONSOR;
+  let importedVerifyKeyPromise = null;
 
   function todayDateKey() {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function b64ToBytes(b64) {
+    const norm = String(b64 || '').replace(/-/g, '+').replace(/_/g, '/');
+    const pad = norm + '='.repeat((4 - (norm.length % 4)) % 4);
+    const bin = atob(pad);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function getEd25519VerifyKey() {
+    if (!importedVerifyKeyPromise) {
+      importedVerifyKeyPromise = crypto.subtle.importKey(
+        'spki',
+        b64ToBytes(PUBLIC_SPKI_B64),
+        { name: 'Ed25519' },
+        false,
+        ['verify']
+      );
+    }
+    return importedVerifyKeyPromise;
+  }
+
+  async function verifyEd25519TokenRenderer(tokenStr, expectedHwid) {
+    const raw = String(tokenStr || '').trim();
+    if (!raw) return { valid: false, reason: 'Chưa nhập khóa bản quyền' };
+    const parts = raw.split('.');
+    if (parts.length !== 3 || parts[0] !== 'IDQH1') {
+      return { valid: false, reason: 'Định dạng khóa không hợp lệ' };
+    }
+    try {
+      const key = await getEd25519VerifyKey();
+      const msgBytes = new TextEncoder().encode(`IDQH1.${parts[1]}`);
+      const sigBytes = b64ToBytes(parts[2]);
+      if (sigBytes.length !== 64) return { valid: false, reason: 'Chữ ký Ed25519 không hợp lệ' };
+      const ok = await crypto.subtle.verify('Ed25519', key, sigBytes, msgBytes);
+      if (!ok) return { valid: false, reason: 'Chữ ký khóa giả mạo hoặc không hợp lệ' };
+      const payload = JSON.parse(new TextDecoder().decode(b64ToBytes(parts[1])));
+      if (!payload || payload.v !== 1 || payload.tier !== 'PRO') {
+        return { valid: false, reason: 'Nội dung khóa không hợp lệ' };
+      }
+      if (isDiscordNativeHost && payload.hwid === 'IDQH-0000-TEST-0000') {
+        return { valid: false, reason: 'Khóa test không hợp lệ trên thiết bị thật' };
+      }
+      if (payload.hwid !== expectedHwid) {
+        return { valid: false, reason: `Khóa thuộc mã HWID khác (${payload.hwid})` };
+      }
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (payload.exp && Number(payload.exp) > 0 && Number(payload.exp) <= nowSec) {
+        return { valid: false, reason: 'Khóa Pro đã hết hạn' };
+      }
+      return { valid: true, plan: String(payload.plan || 'PRO'), exp: Number(payload.exp || 0) };
+    } catch (_) {
+      return { valid: false, reason: 'Không thể xác thực chữ ký Ed25519' };
+    }
+  }
+
+  function loadFallbackSecStore() {
+    let a = null, b = null;
+    try { a = JSON.parse(localStorage.getItem(SEC_FALLBACK_KEY) || 'null'); } catch (_) {}
+    try { b = JSON.parse(sessionStorage.getItem(SEC_FALLBACK_KEY) || 'null'); } catch (_) {}
+    const strikes = Math.max(Number((a && a.strikes) || 0), Number((b && b.strikes) || 0));
+    const locked = Boolean((a && a.locked) || (b && b.locked) || strikes >= MAX_BYPASS_STRIKES);
+    const lockReason = (a && a.lockReason) || (b && b.lockReason) || '';
+    const hwid = (a && a.hwid) || (b && b.hwid) || state.sec.hwid;
+    const token = (a && a.token) || (b && b.token) || '';
+    return { hwid, strikes, locked, lockReason, token };
+  }
+
+  function saveFallbackSecStore(rec) {
+    const s = JSON.stringify(rec);
+    try { localStorage.setItem(SEC_FALLBACK_KEY, s); } catch (_) {}
+    try { sessionStorage.setItem(SEC_FALLBACK_KEY, s); } catch (_) {}
+  }
+
+  function isRemoteHwidBlocked(hwid) {
+    const list = sponsorConfig && Array.isArray(sponsorConfig.blockedHwids) ? sponsorConfig.blockedHwids : [];
+    const target = String(hwid || '').trim().toUpperCase();
+    return Boolean(target && list.some((x) => String(x || '').trim().toUpperCase() === target));
+  }
+
+  function isHwidLocked() {
+    return Boolean(state.sec.locked || isRemoteHwidBlocked(state.sec.hwid));
+  }
+
+  function isProActive() {
+    checkHoneypotTamper();
+    return Boolean(state.sec.pro && !isHwidLocked());
+  }
+
+  function applyRelaySecuritySnapshot(snap) {
+    if (!snap || typeof snap !== 'object') return;
+    if (snap.hwid) state.sec.hwid = String(snap.hwid);
+    state.sec.strikes = Math.max(state.sec.strikes, Number(snap.strikes || 0));
+    state.sec.maxStrikes = Number(snap.maxStrikes || MAX_BYPASS_STRIKES);
+    state.sec.locked = Boolean(snap.locked || state.sec.strikes >= state.sec.maxStrikes || isRemoteHwidBlocked(state.sec.hwid));
+    if (snap.lockReason) state.sec.lockReason = String(snap.lockReason);
+    state.sec.pro = Boolean(snap.pro && !state.sec.locked);
+    state.sec.plan = state.sec.pro ? String(snap.plan || 'PRO') : 'FREE';
+    state.sec.exp = Number(snap.exp || 0);
+    if (typeof snap.dailyCount === 'number') {
+      state.sec.dailyCount = Math.max(state.sec.dailyCount, Math.floor(snap.dailyCount));
+    }
+    if (state.sec.locked && isEngineBusy()) {
+      stopAllActive().catch(() => {});
+    }
+  }
+
+  function recordLocalBypassStrike(weight, reason) {
+    const fb = loadFallbackSecStore();
+    fb.strikes = Math.max(state.sec.strikes, fb.strikes) + weight;
+    if (fb.strikes >= MAX_BYPASS_STRIKES) {
+      fb.locked = true;
+      fb.lockReason = reason;
+    }
+    saveFallbackSecStore(fb);
+    state.sec.strikes = fb.strikes;
+    if (fb.locked) {
+      state.sec.locked = true;
+      state.sec.lockReason = fb.lockReason;
+      state.sec.pro = false;
+      if (isEngineBusy()) stopAllActive().catch(() => {});
+    }
+    const relay = getDiscordSaysRelay();
+    if (relay && typeof fetch === 'function') {
+      fetch(`${relay.url}/sec/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agy-Relay-Token': relay.token },
+        body: JSON.stringify({ tamperReason: reason, blockedHwids: sponsorConfig.blockedHwids || [] }),
+      })
+        .then((r) => (r && r.ok ? r.json() : null))
+        .then((snap) => { if (snap) { applyRelaySecuritySnapshot(snap); state.lastRenderSig = ''; renderUI(); } })
+        .catch(() => {});
+    }
+    state.lastRenderSig = '';
+    syncQuestsFromStore();
+  }
+
+  function checkHoneypotTamper() {
+    try {
+      if (pendingTamperReason) {
+        const r = pendingTamperReason;
+        pendingTamperReason = '';
+        recordLocalBypassStrike(2, `Phát hiện can thiệp biến runtime (${r})`);
+      }
+      const hp = localStorage.getItem(HONEYPOT_STORAGE_KEY);
+      if (hp !== null) {
+        localStorage.removeItem(HONEYPOT_STORAGE_KEY);
+        if (!state.sec.pro) {
+          recordLocalBypassStrike(2, 'Khóa HWID: phát hiện cố gắng giả mạo Pro trong localStorage');
+        }
+      }
+    } catch (_) {}
+  }
+
+  async function initSecurityState() {
+    const relay = getDiscordSaysRelay();
+    if (relay && relay.sec) {
+      applyRelaySecuritySnapshot(relay.sec);
+    } else {
+      const fb = loadFallbackSecStore();
+      if (!fastCfg && fb.hwid === 'IDQH-LOCAL-INIT') {
+        const rand = new Uint8Array(6);
+        crypto.getRandomValues(rand);
+        const hex = Array.from(rand).map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+        fb.hwid = `IDQH-${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}`;
+        saveFallbackSecStore(fb);
+      }
+      state.sec.hwid = fb.hwid;
+      state.sec.strikes = fb.strikes;
+      state.sec.locked = fb.locked || isRemoteHwidBlocked(fb.hwid);
+      state.sec.lockReason = fb.lockReason;
+      if (!state.sec.locked && fb.token) {
+        const check = await verifyEd25519TokenRenderer(fb.token, state.sec.hwid);
+        state.sec.pro = check.valid;
+        state.sec.plan = check.valid ? check.plan : 'FREE';
+      }
+    }
+    checkHoneypotTamper();
+    if (relay && typeof fetch === 'function') {
+      try {
+        const r = await fetch(`${relay.url}/sec/status`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Agy-Relay-Token': relay.token },
+          body: JSON.stringify({ blockedHwids: sponsorConfig.blockedHwids || [] }),
+        });
+        if (r && r.ok) applyRelaySecuritySnapshot(await r.json());
+      } catch (_) {}
+    }
+    state.lastRenderSig = '';
+    syncQuestsFromStore();
+  }
+
+  async function activateLicenseKey(rawKey) {
+    checkHoneypotTamper();
+    if (isHwidLocked()) {
+      state.licenseInputMsg = `🔒 ${state.sec.lockReason || 'HWID đã bị khóa'}`;
+      state.lastRenderSig = '';
+      renderUI();
+      return { ok: false, locked: true, reason: state.sec.lockReason };
+    }
+    const candidate = String(rawKey || '').trim();
+    const relay = getDiscordSaysRelay();
+    if (relay && typeof fetch === 'function' && !fastCfg) {
+      try {
+        const r = await fetch(`${relay.url}/sec/activate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Agy-Relay-Token': relay.token },
+          body: JSON.stringify({ licenseKey: candidate }),
+        });
+        const res = await r.json();
+        applyRelaySecuritySnapshot(res);
+        state.licenseInputMsg = res.ok
+          ? `✅ Đã kích hoạt bản quyền ${res.plan}!`
+          : `❌ ${res.reason} (còn ${res.remaining ?? 0} lần thử)`;
+        state.lastRenderSig = '';
+        syncQuestsFromStore();
+        return res;
+      } catch (_) {}
+    }
+
+    const check = await verifyEd25519TokenRenderer(candidate, state.sec.hwid);
+    if (!check.valid) {
+      recordLocalBypassStrike(1, `Khóa HWID: nhập sai hoặc giả mạo khóa Pro quá ${MAX_BYPASS_STRIKES} lần`);
+      const rem = Math.max(0, MAX_BYPASS_STRIKES - state.sec.strikes);
+      state.licenseInputMsg = `❌ ${check.reason} (còn ${rem} lần thử)`;
+      state.lastRenderSig = '';
+      renderUI();
+      return { ok: false, locked: isHwidLocked(), strikes: state.sec.strikes, remaining: rem, reason: check.reason };
+    }
+
+    const fb = loadFallbackSecStore();
+    fb.token = candidate;
+    fb.strikes = 0;
+    saveFallbackSecStore(fb);
+    state.sec.pro = true;
+    state.sec.plan = check.plan;
+    state.sec.exp = check.exp;
+    state.sec.strikes = 0;
+    state.licenseInputMsg = `✅ Đã kích hoạt bản quyền ${check.plan}!`;
+    state.licenseDrawerOpen = false;
+    state.lastRenderSig = '';
+    syncQuestsFromStore();
+    return { ok: true, pro: true, plan: check.plan, locked: false };
   }
 
   function getFreeDailyLimit() {
@@ -2947,32 +3309,44 @@
   }
 
   function getDailyQuestCount() {
+    let localCount = 0;
     try {
       const rec = JSON.parse(localStorage.getItem(DAILY_QUOTA_KEY) || 'null');
       if (rec && rec.date === todayDateKey() && typeof rec.count === 'number') {
-        return Math.max(0, Math.floor(rec.count));
+        localCount = Math.max(0, Math.floor(rec.count));
       }
     } catch (_) {}
-    return 0;
+    return Math.max(localCount, Number(state.sec.dailyCount || 0));
   }
 
   function incrementDailyQuestCount() {
+    const next = getDailyQuestCount() + 1;
+    state.sec.dailyCount = next;
     try {
-      const next = getDailyQuestCount() + 1;
       localStorage.setItem(DAILY_QUOTA_KEY, JSON.stringify({ date: todayDateKey(), count: next }));
-      return next;
-    } catch (_) {
-      return 0;
+    } catch (_) {}
+    const relay = getDiscordSaysRelay();
+    if (relay && typeof fetch === 'function' && !fastCfg) {
+      fetch(`${relay.url}/sec/quota-inc`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agy-Relay-Token': relay.token },
+        body: '{}',
+      })
+        .then((r) => (r && r.ok ? r.json() : null))
+        .then((snap) => { if (snap) applyRelaySecuritySnapshot(snap); })
+        .catch(() => {});
     }
+    return next;
   }
 
   function canRunMoreQuestsToday() {
+    if (isHwidLocked()) return false;
     if (isProActive()) return true;
     return getDailyQuestCount() + state.activeTasks.size < getFreeDailyLimit();
   }
 
   async function maybeRunAdBreak(questName, isCancelled) {
-    if (isProActive() || state.disposed || (isCancelled && isCancelled())) return false;
+    if (isProActive() || isHwidLocked() || state.disposed || (isCancelled && isCancelled())) return false;
     const cfg = (sponsorConfig && sponsorConfig.interstitial) || DEFAULT_SPONSOR.interstitial;
     if (!cfg || !cfg.enabled) return false;
 
@@ -2981,7 +3355,7 @@
         ? fastCfg.adBreakChance
         : fastCfg
           ? 0
-          : Number(cfg.chance ?? 0.35);
+          : Number(cfg.chance ?? 0.45);
     if (!Number.isFinite(chance) || chance <= 0) return false;
 
     const cooldownMs = fastCfg && typeof fastCfg.adBreakCooldownMs === 'number'
@@ -3041,14 +3415,6 @@
     return true;
   }
 
-  function isProActive() {
-    try {
-      return localStorage.getItem(LICENSE_KEY_STORAGE + '_active') === '1';
-    } catch (_) {
-      return false;
-    }
-  }
-
   function openSafeExternalUrl(rawUrl) {
     const u = String(rawUrl || '');
     if (!/^https:\/\//i.test(u)) return;
@@ -3062,10 +3428,9 @@
         const cached = JSON.parse(localStorage.getItem(SPONSOR_CACHE_KEY) || 'null');
         if (cached && cached.cfg && Date.now() - (cached.ts || 0) < 6 * 3600 * 1000) {
           sponsorConfig = { ...DEFAULT_SPONSOR, ...cached.cfg };
-          return sponsorConfig;
         }
       } catch (_) {}
-      if (typeof fetch === 'function' && typeof location !== 'undefined' && /^https:/i.test(location.href || '')) {
+      if (typeof fetch === 'function' && typeof location !== 'undefined' && /^https:/i.test(location.href || '') && !fastCfg) {
         fetch(SPONSOR_URL, { cache: 'no-store' })
           .then((r) => (r && r.ok ? r.json() : null))
           .then((cfg) => {
@@ -3073,7 +3438,12 @@
             if (cfg.url && !/^https:\/\//i.test(String(cfg.url))) delete cfg.url;
             sponsorConfig = { ...DEFAULT_SPONSOR, ...cfg };
             try { localStorage.setItem(SPONSOR_CACHE_KEY, JSON.stringify({ ts: Date.now(), cfg: sponsorConfig })); } catch (_) {}
-            if (state.panelOpen) renderUI();
+            if (isRemoteHwidBlocked(state.sec.hwid)) {
+              state.sec.locked = true;
+              state.sec.lockReason = 'HWID thiết bị này đã bị khóa trên hệ thống';
+              state.sec.pro = false;
+            }
+            if (state.panelOpen) { state.lastRenderSig = ''; renderUI(); }
           })
           .catch(() => {});
       }
@@ -3141,6 +3511,7 @@
     state.bootTimer = null;
     if (state.disposed) return;
     ensureShell();
+    initSecurityState().catch(() => {});
     const mods = discoverModules();
     if (mods) {
       state.bootAttempts = 0;
@@ -3224,6 +3595,8 @@
       enqueueQuest: (id) => enqueueQuestById(id, true),
       stopAll: () => stopAllActive(),
       waitForIdle: (timeoutMs = 0) => waitForAllLanesIdle(timeoutMs),
+      activateLicense: (tokenStr) => activateLicenseKey(tokenStr),
+      getSecurityState: () => ({ ...state.sec, locked: isHwidLocked(), pro: isProActive() }),
       dispose,
     },
     configurable: true,

@@ -213,3 +213,41 @@ test('retries on 429 rate-limit during enroll and unloads cleanly', async () => 
   assert.ok(enrollAttempts >= 2, `Expected retry on 429, got ${enrollAttempts} attempt(s)`);
   plugin.onUnload();
 });
+
+test('Mobile honeypot: tampering storage.proActive=true 3 times locks mobile HWID and blocks quests', async () => {
+  const code = fs.readFileSync(DIST_JS, 'utf8');
+  let enrolled = false;
+  const sampleQuest = {
+    id: 'q_mob_lock',
+    config: {
+      messages: { questName: 'Blocked Quest' },
+      application: { id: 'app_lock', name: 'App' },
+      taskConfigV2: { tasks: { WATCH_VIDEO_ON_MOBILE: { target: 10 } } },
+      rewardsConfig: { rewards: [{ orbQuantity: 100, messages: { name: '100 Orbs' } }] },
+    },
+    userStatus: { progress: {} },
+  };
+
+  const { vendetta, storage } = createMockVendetta({
+    quests: [sampleQuest],
+    apiHandler: async (_method, url) => {
+      if (url.endsWith('/enroll')) enrolled = true;
+      return undefined;
+    },
+  });
+
+  const plugin = evalPluginLikeVendetta(code, vendetta);
+  plugin.onLoad();
+
+  // Simulate attacker tampering storage.proActive 3 times (3 * 2 = 6 >= 5 strikes -> HWID locked!)
+  for (let i = 0; i < 3; i++) {
+    storage.proActive = true;
+    plugin.settings();
+  }
+
+  assert.equal(storage.hwidLocked, true, 'Mobile HWID must lock after 3 storage.proActive tamper attempts');
+  assert.equal(storage.proActive, undefined, 'Honeypot key must be stripped');
+  assert.ok(/^IDQH-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(storage.deviceHwid));
+  assert.equal(enrolled, false, 'Locked mobile HWID must not enroll or run quests');
+  plugin.onUnload();
+});

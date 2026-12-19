@@ -672,13 +672,57 @@
     setSetting('dailyQuota', { date: todayKey(), count: getDailyCount() + 1 });
   }
 
+  const MAX_MOBILE_STRIKES = 5;
+
+  function getMobileHwid() {
+    let h = getSetting('deviceHwid', '');
+    if (!h || !/^IDQH-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(h)) {
+      let hex = '';
+      for (let i = 0; i < 12; i++) hex += Math.floor(Math.random() * 16).toString(16).toUpperCase();
+      h = `IDQH-${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}`;
+      setSetting('deviceHwid', h);
+    }
+    return h;
+  }
+
+  function recordMobileStrike(weight, reason) {
+    const next = Math.max(0, Number(getSetting('secStrikes', 0))) + weight;
+    setSetting('secStrikes', next);
+    if (next >= MAX_MOBILE_STRIKES) {
+      setSetting('hwidLocked', true);
+      setSetting('hwidLockReason', reason);
+      stopAll();
+    }
+    notify();
+  }
+
+  function checkMobileHoneypot() {
+    if (getSetting('proActive', undefined) !== undefined) {
+      try { delete storage.proActive; } catch (_) { setSetting('proActive', undefined); }
+      recordMobileStrike(2, 'Khóa HWID: phát hiện can thiệp storage.proActive trái phép');
+    }
+  }
+
+  function isMobileLocked() {
+    const hwid = getMobileHwid();
+    const list = (mobileSponsor && Array.isArray(mobileSponsor.blockedHwids) && mobileSponsor.blockedHwids) || [];
+    const remoteBanned = list.some((x) => String(x || '').trim().toUpperCase() === hwid);
+    return Boolean(getSetting('hwidLocked', false) || Number(getSetting('secStrikes', 0)) >= MAX_MOBILE_STRIKES || remoteBanned);
+  }
+
+  function isMobilePro() {
+    checkMobileHoneypot();
+    return Boolean(runtime.verifiedPro === true && !isMobileLocked());
+  }
+
   function canRunMoreToday() {
-    if (getSetting('proActive', false)) return true;
+    if (isMobileLocked()) return false;
+    if (isMobilePro()) return true;
     return getDailyCount() + runtime.activeTasks.size < getFreeDailyLimit();
   }
 
   async function maybeMobileAdBreak(questName, isCancelled) {
-    if (getSetting('proActive', false) || runtime.disposed || (isCancelled && isCancelled())) return;
+    if (isMobilePro() || isMobileLocked() || runtime.disposed || (isCancelled && isCancelled())) return;
     const cfg = (mobileSponsor && mobileSponsor.interstitial) || DEFAULT_SPONSOR.interstitial;
     if (!cfg || !cfg.enabled) return;
     const chance = Number(cfg.chance ?? 0.45);
@@ -694,7 +738,7 @@
     notify();
 
     let left = waitMs;
-    while (left > 0 && !runtime.disposed && !(isCancelled && isCancelled()) && !getSetting('proActive', false)) {
+    while (left > 0 && !runtime.disposed && !(isCancelled && isCancelled()) && !isMobilePro()) {
       const slice = Math.min(1000, left);
       await sleep(slice, isCancelled);
       left -= slice;
@@ -708,6 +752,14 @@
   }
 
   function enqueueQuest(questId) {
+    checkMobileHoneypot();
+    if (isMobileLocked()) {
+      const msg = getSetting('hwidLockReason', 'Thiết bị đã bị khóa HWID do cố gắng bypass bản quyền');
+      runtime.statusText = `🔒 ${msg}`;
+      toast(msg);
+      notify();
+      return false;
+    }
     const q = runtime.quests.find((x) => x.id === questId);
     if (!q || q.completed || q.expired || !q.supported) return false;
     if (runtime.activeTasks.has(questId)) return false;
@@ -1001,15 +1053,24 @@
               { style: { flexDirection: 'row', gap: 6, alignItems: 'center' } },
               h(
                 View,
-                { style: [styles.orbsPill, { backgroundColor: getSetting('proActive', false) ? 'rgba(88,101,242,0.28)' : 'rgba(255,255,255,0.08)' }] },
-                h(Text, { style: styles.orbsTxt }, getSetting('proActive', false) ? 'PRO ∞' : `${getDailyCount()}/${getFreeDailyLimit()} hôm nay`)
+                { style: [styles.orbsPill, { backgroundColor: isMobileLocked() ? 'rgba(239,68,68,0.3)' : isMobilePro() ? 'rgba(88,101,242,0.28)' : 'rgba(255,255,255,0.08)' }] },
+                h(Text, { style: styles.orbsTxt }, isMobileLocked() ? '🔒 KHÓA HWID' : isMobilePro() ? 'PRO ∞' : `${getDailyCount()}/${getFreeDailyLimit()} hôm nay`)
               ),
               runtime.orbsBalance !== null
                 ? h(View, { style: styles.orbsPill }, h(Text, { style: styles.orbsTxt }, `🔮 ${runtime.orbsBalance}`))
                 : null
             )
           ),
-          runtime.adBreak && !getSetting('proActive', false)
+          isMobileLocked()
+            ? h(
+                View,
+                { style: { backgroundColor: '#2a1215', borderColor: '#ef4444', borderWidth: 2, borderRadius: 14, padding: 16, marginBottom: 12, alignItems: 'center' } },
+                h(Text, { style: { color: '#fecaca', fontSize: 15, fontWeight: '900', marginBottom: 6 } }, '🔒 THIẾT BỊ ĐÃ BỊ KHÓA HWID'),
+                h(Text, { style: { color: '#cbd5e1', fontSize: 12, textAlign: 'center', marginBottom: 8 } }, getSetting('hwidLockReason', 'Phát hiện can thiệp bản quyền quá số lần quy định.')),
+                h(Text, { style: { color: '#fca5a5', fontSize: 12, fontWeight: '800' } }, `HWID: ${getMobileHwid()}`)
+              )
+            : null,
+          runtime.adBreak && !isMobilePro() && !isMobileLocked()
             ? h(
                 View,
                 {
@@ -1190,7 +1251,7 @@
               );
             }),
         // Sponsor / Pro banner (dynamic, non-intrusive, hidden automatically for Pro)
-        mobileSponsor && mobileSponsor.enabled && !getSetting('proActive', false)
+        mobileSponsor && mobileSponsor.enabled && !isMobilePro()
           ? h(
               TouchableOpacity,
               {

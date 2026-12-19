@@ -9,6 +9,11 @@ import { fileURLToPath } from 'node:url';
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const HELPER_PATH = path.resolve(TEST_DIR, '..', 'in_discord_quest_helper.js');
 
+// Genuine Ed25519-signed test fixtures bound exclusively to synthetic non-hex HWID IDQH-0000-TEST-0000
+const VALID_TEST_TOKEN = 'IDQH1.eyJ2IjoxLCJ0aWVyIjoiUFJPIiwiaHdpZCI6IklEUUgtMDAwMC1URVNULTAwMDAiLCJleHAiOjAsInBsYW4iOiJVTklUX1RFU1QifQ.f9zQU6TyPxnK7mHkK5UC1j3pHA9-vbp2e6DUZC9vFmbQs4frKwkhRBPG6xHt0pT0--1Ol4QWb8nk7GW7X81yAQ';
+const EXPIRED_TEST_TOKEN = 'IDQH1.eyJ2IjoxLCJ0aWVyIjoiUFJPIiwiaHdpZCI6IklEUUgtMDAwMC1URVNULTAwMDAiLCJleHAiOjE3MDAwMDAwMDAsInBsYW4iOiJFWFBJUkVEX1RFU1QifQ.YJInulFSvB-8E0HKGPY-Lrcl5ZMlmElelSDYEBkwTijmfzJY-0r4_VPiQNycyZENmvxLCF7sz2grvUR7tFT1Cw';
+const OTHER_HWID_TOKEN = 'IDQH1.eyJ2IjoxLCJ0aWVyIjoiUFJPIiwiaHdpZCI6IklEUUgtQUFBQS1CQkJCLUNDQ0MiLCJleHAiOjAsInBsYW4iOiJXUk9OR19IV0lEIn0.oCcZnBrD52Te3a61PAgv6kkYXVn4tB964bLETJa9w1HRNIDDUjb1XOKqYQlamO-vYCDtGPc2nCaimWG5YsBqDw';
+
 function createMiniDom() {
   const idMap = new Map();
 
@@ -164,6 +169,8 @@ function createMiniDom() {
     sessionStorage: makeStorage(),
     crypto: webcrypto,
     TextEncoder,
+    TextDecoder,
+    URL,
     btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
     atob: (s) => Buffer.from(s, 'base64').toString('binary'),
     setTimeout,
@@ -560,13 +567,14 @@ test('runs 9 mixed quests continuously to completion despite 429 & 502 errors, p
   assert.equal(Object.prototype.hasOwnProperty.call(harness.vmError, 'prepareStackTrace'), false);
 
   const code = fs.readFileSync(HELPER_PATH, 'utf8');
-  harness.context.localStorage.setItem('agy_ui_qhub_license_v1_active', '1');
+  harness.context.localStorage.setItem('agy_ui_qhub_sec_v2', JSON.stringify({ hwid: 'IDQH-0000-TEST-0000', strikes: 0, locked: false, token: VALID_TEST_TOKEN }));
   vm.runInContext(code, harness.context);
 
   const guardSym = Symbol.for('agy.ui.qhub.v131');
   const apiHandle = harness.document.documentElement[guardSym];
   assert.ok(apiHandle, 'Expected v130 Symbol handle on documentElement');
   t.after(() => apiHandle.dispose());
+  await apiHandle.activateLicense(VALID_TEST_TOKEN);
 
   await apiHandle.runAll();
 
@@ -611,7 +619,6 @@ test('manual clicking queues multiple game quests without cancelling active runs
   harness.vmError.prepareStackTrace = sentryPrepare;
 
   const code = fs.readFileSync(HELPER_PATH, 'utf8');
-  harness.context.localStorage.setItem('agy_ui_qhub_license_v1_active', '1');
   vm.runInContext(code, harness.context);
 
   const apiHandle = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
@@ -651,7 +658,6 @@ test('supports 2x parallel desktop game spoofing and hot-upgrades cleanly over v
   harness.window.localStorage.setItem('agy_ui_qhub_game_conc_v1', '2');
 
   const code = fs.readFileSync(HELPER_PATH, 'utf8');
-  harness.context.localStorage.setItem('agy_ui_qhub_license_v1_active', '1');
   vm.runInContext(code, harness.context);
 
   assert.equal(v122Disposed, true, 'Expected legacy v122 dispose() called on upgrade');
@@ -699,7 +705,6 @@ test('auto-resumes continuous multi-quest run after Discord reload and sweeps ne
   };
 
   const code = fs.readFileSync(HELPER_PATH, 'utf8');
-  harness.context.localStorage.setItem('agy_ui_qhub_license_v1_active', '1');
   vm.runInContext(code, harness.context);
 
   const apiHandle = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
@@ -815,10 +820,16 @@ test('ACHIEVEMENT_IN_ACTIVITY uses task applications[0].id, completes via relay,
     return { body: {} };
   };
 
-  harness.window[Symbol.for('agy.ui.qhub.relay')] = { url: 'http://127.0.0.1:49999', token: 'boot-tok' };
-  harness.context.localStorage.setItem('agy_ui_qhub_license_v1_active', '1');
+  harness.window[Symbol.for('agy.ui.qhub.relay')] = {
+    url: 'http://127.0.0.1:49999',
+    token: 'boot-tok',
+    sec: { hwid: 'IDQH-0000-TEST-0000', pro: true, locked: false, strikes: 0, maxStrikes: 5, plan: 'UNIT_TEST', exp: 0, dailyCount: 0 },
+  };
   harness.context.URL = URL;
   harness.context.fetch = async (url, init) => {
+    if (url.endsWith('/sec/status') || url.endsWith('/sec/quota-inc')) {
+      return { ok: true, async json() { return { ok: true, hwid: 'IDQH-0000-TEST-0000', pro: true, locked: false, strikes: 0, maxStrikes: 5, plan: 'UNIT_TEST' }; } };
+    }
     const body = JSON.parse(init.body || '{}');
     relayCalls.push({ url, tokenHdr: init.headers['X-Agy-Relay-Token'], body });
     if (url.endsWith('/acf/authorize')) {
@@ -889,10 +900,10 @@ test('ACHIEVEMENT_IN_ACTIVITY skips age-gated 50165 quest cleanly and revokes te
     return { body: {} };
   };
 
-  harness.context.localStorage.setItem('agy_ui_qhub_license_v1_active', '1');
   vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
   const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
   t.after(() => api.dispose());
+  await api.activateLicense(VALID_TEST_TOKEN);
 
   await api.runAll();
 
@@ -976,4 +987,73 @@ test('Free tier mid-quest ad interruption pauses cleanly and resumes quest to co
   assert.ok(harness.questMap.get('v_ad').userStatus?.completedAt, 'quest must resume and finish after ad break');
   const saved = JSON.parse(harness.context.localStorage.getItem('agy_ui_qhub_daily_v1') || '{}');
   assert.equal(saved.count, 1, 'daily counter must increment after completion');
+});
+
+test('Ed25519 license audit: valid grants Pro; expired, wrong-HWID, and tampered keys fail closed', async (t) => {
+  const harness = createDiscordHarness({ initialQuests: [] });
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  const tampered = VALID_TEST_TOKEN.slice(0, -4) + 'AAAA';
+  const rTamper = await api.activateLicense(tampered);
+  assert.equal(rTamper.ok, false);
+  assert.equal(api.getSecurityState().pro, false);
+
+  const rExp = await api.activateLicense(EXPIRED_TEST_TOKEN);
+  assert.equal(rExp.ok, false);
+  assert.equal(api.getSecurityState().pro, false);
+
+  const rWrongHwid = await api.activateLicense(OTHER_HWID_TOKEN);
+  assert.equal(rWrongHwid.ok, false);
+  assert.equal(api.getSecurityState().pro, false);
+  assert.equal(api.getSecurityState().strikes, 3);
+
+  const rValid = await api.activateLicense(VALID_TEST_TOKEN);
+  assert.equal(rValid.ok, true);
+  assert.equal(api.getSecurityState().pro, true);
+  assert.equal(api.getSecurityState().strikes, 0);
+});
+
+test('Brute-force / forged key attempts (>=5) permanently lock HWID and block even valid keys & quests', async (t) => {
+  const harness = createDiscordHarness({
+    initialQuests: [makeQuest('v_lock', 'WATCH_VIDEO', 60)],
+  });
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  for (let i = 1; i <= 5; i++) {
+    const r = await api.activateLicense(`IDQH1.forged.${i}`);
+    assert.equal(r.ok, false);
+  }
+
+  const sec = api.getSecurityState();
+  assert.equal(sec.locked, true, 'HWID must lock after 5 forged attempts');
+  assert.equal(sec.pro, false);
+
+  // Even a genuine Ed25519 key must be rejected once HWID is locked
+  const afterLock = await api.activateLicense(VALID_TEST_TOKEN);
+  assert.equal(afterLock.ok, false);
+  assert.equal(api.enqueueQuest('v_lock'), false, 'locked HWID must block all quests');
+});
+
+test('DevTools localStorage honeypot bypass attempt refuses Pro and locks HWID after 3 attempts', async (t) => {
+  const harness = createDiscordHarness({
+    initialQuests: [makeQuest('v_hp', 'WATCH_VIDEO', 60)],
+  });
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  for (let i = 0; i < 3; i++) {
+    harness.context.localStorage.setItem('agy_ui_qhub_license_v1_active', '1');
+    api.getSecurityState();
+  }
+
+  const sec = api.getSecurityState();
+  assert.equal(sec.pro, false, 'honeypot must never grant Pro');
+  assert.equal(sec.locked, true, '3 localStorage bypass attempts (3x2=6 >= 5) must lock HWID');
+  assert.equal(harness.context.localStorage.getItem('agy_ui_qhub_license_v1_active'), null);
+  assert.equal(api.enqueueQuest('v_hp'), false);
 });

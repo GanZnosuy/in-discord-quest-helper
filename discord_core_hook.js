@@ -1,14 +1,16 @@
 'use strict';
 // Electron main-process hook for native in-Discord Quest Helper UI.
 // Safe no-op on any error; never interferes with Discord boot or core.asar exports.
-// Includes a tightly-scoped loopback relay (127.0.0.1 ephemeral port + per-boot token)
-// exclusively for https://<numericAppId>.discordsays.com/.proxy/acf/{authorize,quest/progress}.
+// Authoritative Ed25519 HWID license verifier, dual-mirror HMAC tamper/strike lockout,
+// and CSP-exempt loopback relay strictly for https://<numericAppId>.discordsays.com/.proxy/acf/*.
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 
 const HOOK_SYM = Symbol.for('agy.discord.core_hook.v2');
 if (process[HOOK_SYM]) {
@@ -22,16 +24,258 @@ Object.defineProperty(process, HOOK_SYM, {
 });
 
 const PAYLOAD_FILE = path.join(__dirname, 'in_discord_quest_helper.js');
+const LICENSE_FILE = path.join(__dirname, 'license.key');
 const DISABLED_MARKER = path.join(__dirname, '.hook_disabled');
 const HOOKED_WC = new WeakSet();
 const NUMERIC_ID = /^\d+$/;
 const MAX_BODY_BYTES = 65536;
 const RELAY_TIMEOUT_MS = 15000;
+const MAX_STRIKES = 5;
 const ALLOWED_ORIGIN_RE = /^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com$/i;
 
-let payloadCache = { mtimeMs: -1, code: '' };
-let relayInfo = null; // { url, token, server }
+// Ed25519 SPKI Public Key (32-byte Curve25519 verify-only key; private key never shipped)
+const PUBLIC_SPKI_B64 = 'MCowBQYDK2VwAyEAKXnseICS2jXP4JUV6RkTTwKfcC75B8tzi9Uog/KpoB0=';
+const PUBLIC_KEY_OBJ = crypto.createPublicKey({
+  key: Buffer.from(PUBLIC_SPKI_B64, 'base64'),
+  format: 'der',
+  type: 'spki',
+});
 
+let payloadCache = { mtimeMs: -1, code: '' };
+let relayInfo = null;
+let cachedIdentity = null;
+
+// ==================== MACHINE HWID & DUAL-MIRROR SEALED STATE ====================
+function readMachineGuid() {
+  try {
+    const out = execFileSync(
+      'reg.exe',
+      ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid'],
+      { encoding: 'utf8', windowsHide: true, timeout: 2500 }
+    );
+    const m = out.match(/MachineGuid\s+REG_SZ\s+([^\r\n]+)/i);
+    if (m && m[1]) return m[1].trim();
+  } catch (_) {}
+  return [os.hostname(), os.platform(), os.arch(), (os.cpus()[0] && os.cpus()[0].model) || ''].join('|');
+}
+
+function getMachineIdentity() {
+  if (cachedIdentity) return cachedIdentity;
+  const raw = readMachineGuid().toLowerCase();
+  const hwidFull = crypto.createHash('sha256').update('idqh-hwid-v1:' + raw).digest('hex');
+  const hwid =
+    'IDQH-' +
+    hwidFull.slice(0, 4).toUpperCase() +
+    '-' +
+    hwidFull.slice(4, 8).toUpperCase() +
+    '-' +
+    hwidFull.slice(8, 12).toUpperCase();
+  const sealKey = crypto.createHash('sha256').update('idqh-seal-v1:' + hwidFull).digest();
+  cachedIdentity = { hwid, hwidFull, sealKey };
+  return cachedIdentity;
+}
+
+function todayDateKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function getStatePaths() {
+  const p = [];
+  if (process.env.LOCALAPPDATA) p.push(path.join(process.env.LOCALAPPDATA, 'Discord', '.idqh_sec.json'));
+  if (process.env.APPDATA) p.push(path.join(process.env.APPDATA, 'discord', '.idqh_sec.json'));
+  p.push(path.join(__dirname, '.idqh_sec.json'));
+  return [...new Set(p)];
+}
+
+function computeStateMac(sealKey, dataObj) {
+  const canonical = JSON.stringify({
+    hwid: dataObj.hwid,
+    strikes: Number(dataObj.strikes || 0),
+    locked: Boolean(dataObj.locked),
+    lockReason: String(dataObj.lockReason || ''),
+    dailyDate: String(dataObj.dailyDate || ''),
+    dailyCount: Number(dataObj.dailyCount || 0),
+    licenseToken: String(dataObj.licenseToken || ''),
+  });
+  return crypto.createHmac('sha256', sealKey).update(canonical, 'utf8').digest('hex');
+}
+
+function loadSealedSecurityState() {
+  const { hwid, sealKey } = getMachineIdentity();
+  const today = todayDateKey();
+  const merged = {
+    hwid,
+    strikes: 0,
+    locked: false,
+    lockReason: '',
+    dailyDate: today,
+    dailyCount: 0,
+    licenseToken: '',
+  };
+  let tamperDetected = false;
+
+  for (const fp of getStatePaths()) {
+    try {
+      if (!fs.existsSync(fp)) continue;
+      const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || !parsed.data || !parsed.mac) {
+        tamperDetected = true;
+        continue;
+      }
+      const expectedMac = computeStateMac(sealKey, parsed.data);
+      const a = Buffer.from(String(parsed.mac), 'hex');
+      const b = Buffer.from(expectedMac, 'hex');
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b) || parsed.data.hwid !== hwid) {
+        tamperDetected = true;
+        continue;
+      }
+      const d = parsed.data;
+      if (Number(d.strikes || 0) > merged.strikes) merged.strikes = Number(d.strikes);
+      if (d.locked) {
+        merged.locked = true;
+        merged.lockReason = String(d.lockReason || 'Phát hiện can thiệp bản quyền quá giới hạn');
+      }
+      if (d.dailyDate === today && Number(d.dailyCount || 0) > merged.dailyCount) {
+        merged.dailyCount = Number(d.dailyCount);
+      }
+      if (d.licenseToken && !merged.licenseToken) {
+        merged.licenseToken = String(d.licenseToken);
+      }
+    } catch (_) {
+      tamperDetected = true;
+    }
+  }
+
+  // Load license.key from install folder if present
+  try {
+    if (fs.existsSync(LICENSE_FILE)) {
+      const fileTok = fs.readFileSync(LICENSE_FILE, 'utf8').trim();
+      if (fileTok) merged.licenseToken = fileTok;
+    }
+  } catch (_) {}
+
+  if (tamperDetected) {
+    merged.strikes += 2;
+    if (merged.strikes >= MAX_STRIKES) {
+      merged.locked = true;
+      merged.lockReason = 'Khóa HWID: phát hiện chỉnh sửa tệp trạng thái bảo mật (.idqh_sec)';
+    }
+    saveSealedSecurityState(merged);
+  }
+  return merged;
+}
+
+function saveSealedSecurityState(stateObj) {
+  const { hwid, sealKey } = getMachineIdentity();
+  const clean = {
+    hwid,
+    strikes: Math.max(0, Math.floor(Number(stateObj.strikes || 0))),
+    locked: Boolean(stateObj.locked) || Number(stateObj.strikes || 0) >= MAX_STRIKES,
+    lockReason: String(stateObj.lockReason || ''),
+    dailyDate: String(stateObj.dailyDate || todayDateKey()),
+    dailyCount: Math.max(0, Math.floor(Number(stateObj.dailyCount || 0))),
+    licenseToken: String(stateObj.licenseToken || ''),
+  };
+  if (clean.locked && !clean.lockReason) {
+    clean.lockReason = 'Khóa HWID: vượt quá số lần thử bypass / nhập sai khóa bản quyền';
+  }
+  const payload = JSON.stringify({ data: clean, mac: computeStateMac(sealKey, clean) });
+  for (const fp of getStatePaths()) {
+    try {
+      const dir = path.dirname(fp);
+      if (fs.existsSync(dir)) {
+        fs.writeFileSync(fp, payload, 'utf8');
+      }
+    } catch (_) {}
+  }
+  return clean;
+}
+
+function verifyEd25519License(tokenStr, expectedHwid) {
+  const raw = String(tokenStr || '').trim();
+  if (!raw) return { valid: false, reason: 'Chưa có khóa bản quyền' };
+  const parts = raw.split('.');
+  if (parts.length !== 3 || parts[0] !== 'IDQH1') {
+    return { valid: false, reason: 'Định dạng khóa không hợp lệ' };
+  }
+  try {
+    const signedBytes = Buffer.from(`IDQH1.${parts[1]}`, 'utf8');
+    const sigBytes = Buffer.from(parts[2], 'base64url');
+    if (sigBytes.length !== 64) {
+      return { valid: false, reason: 'Chữ ký Ed25519 không hợp lệ' };
+    }
+    const ok = crypto.verify(null, signedBytes, PUBLIC_KEY_OBJ, sigBytes);
+    if (!ok) {
+      return { valid: false, reason: 'Chữ ký khóa giả mạo hoặc bị chỉnh sửa' };
+    }
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    if (!payload || payload.v !== 1 || payload.tier !== 'PRO') {
+      return { valid: false, reason: 'Payload khóa không hợp lệ' };
+    }
+    if (payload.hwid === 'IDQH-0000-TEST-0000') {
+      return { valid: false, reason: 'Khóa unit-test bị từ chối trên thiết bị thật' };
+    }
+    if (payload.hwid !== expectedHwid) {
+      return { valid: false, reason: `Khóa này thuộc thiết bị khác (${payload.hwid})` };
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (payload.exp && Number(payload.exp) > 0 && Number(payload.exp) <= nowSec) {
+      return { valid: false, reason: 'Khóa Pro đã hết hạn' };
+    }
+    return {
+      valid: true,
+      plan: String(payload.plan || 'PRO'),
+      exp: Number(payload.exp || 0),
+    };
+  } catch (_) {
+    return { valid: false, reason: 'Không thể giải mã khóa bản quyền' };
+  }
+}
+
+function recordBypassStrike(secState, weight, reason) {
+  secState.strikes = Math.max(0, Number(secState.strikes || 0)) + weight;
+  if (secState.strikes >= MAX_STRIKES) {
+    secState.locked = true;
+    secState.lockReason = reason;
+  }
+  return saveSealedSecurityState(secState);
+}
+
+function evaluateCurrentSecurity(secState, remoteBlockedList) {
+  const { hwid, hwidFull } = getMachineIdentity();
+  if (Array.isArray(remoteBlockedList)) {
+    const blocked = remoteBlockedList.some((entry) => {
+      const e = String(entry || '').trim().toUpperCase();
+      return e && (e === hwid || e === hwidFull.toUpperCase());
+    });
+    if (blocked && !secState.locked) {
+      secState.locked = true;
+      secState.lockReason = 'HWID thiết bị này đã bị khóa trên hệ thống';
+      saveSealedSecurityState(secState);
+    }
+  }
+  if (secState.dailyDate !== todayDateKey()) {
+    secState.dailyDate = todayDateKey();
+    secState.dailyCount = 0;
+    saveSealedSecurityState(secState);
+  }
+  const lic = secState.locked ? { valid: false } : verifyEd25519License(secState.licenseToken, hwid);
+  return {
+    hwid,
+    locked: Boolean(secState.locked),
+    lockReason: secState.lockReason || '',
+    strikes: secState.strikes,
+    maxStrikes: MAX_STRIKES,
+    pro: Boolean(lic.valid && !secState.locked),
+    plan: lic.valid ? lic.plan : 'FREE',
+    exp: lic.valid ? lic.exp : 0,
+    dailyDate: secState.dailyDate,
+    dailyCount: secState.dailyCount,
+  };
+}
+
+// ==================== DISCORDSAYS RELAY & HOOK ====================
 function isHookDisabled() {
   try {
     return fs.existsSync(DISABLED_MARKER);
@@ -69,10 +313,7 @@ function postDiscordSays(targetUrl, headers, bodyStr) {
           port: 443,
           path: u.pathname + u.search,
           method: 'POST',
-          headers: {
-            ...headers,
-            'Content-Length': buf.length,
-          },
+          headers: { ...headers, 'Content-Length': buf.length },
           timeout: RELAY_TIMEOUT_MS,
         },
         (res) => {
@@ -84,20 +325,12 @@ function postDiscordSays(targetUrl, headers, bodyStr) {
           });
           res.on('end', () => {
             const status = Number(res.statusCode || 0);
-            resolve({
-              ok: status >= 200 && status < 300,
-              status,
-              body: Buffer.concat(chunks).toString('utf8'),
-            });
+            resolve({ ok: status >= 200 && status < 300, status, body: Buffer.concat(chunks).toString('utf8') });
           });
         }
       );
-      req.on('timeout', () => {
-        req.destroy(new Error('discordsays request timeout'));
-      });
-      req.on('error', (err) => {
-        resolve({ ok: false, status: 0, body: JSON.stringify({ error: String((err && err.message) || err) }) });
-      });
+      req.on('timeout', () => req.destroy(new Error('discordsays request timeout')));
+      req.on('error', (err) => resolve({ ok: false, status: 0, body: JSON.stringify({ error: String((err && err.message) || err) }) }));
       req.write(buf);
       req.end();
     } catch (err) {
@@ -118,12 +351,11 @@ function setCorsHeaders(req, res) {
 }
 
 function sendJson(res, status, obj) {
-  const data = JSON.stringify(obj);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
   });
-  res.end(data);
+  res.end(JSON.stringify(obj));
 }
 
 function readJsonBody(req) {
@@ -153,7 +385,9 @@ function readJsonBody(req) {
 function startLoopbackRelay() {
   if (relayInfo) return relayInfo;
   try {
+    let secState = loadSealedSecurityState();
     const token = crypto.randomBytes(24).toString('hex');
+
     const server = http.createServer(async (req, res) => {
       setCorsHeaders(req, res);
       if (req.method === 'OPTIONS') {
@@ -168,16 +402,90 @@ function startLoopbackRelay() {
       if (!reqToken || reqToken !== token) {
         return sendJson(res, 403, { ok: false, status: 403, body: '{"error":"forbidden"}' });
       }
-      const urlPath = String(req.url || '').split('?')[0];
-      if (urlPath !== '/acf/authorize' && urlPath !== '/acf/quest/progress') {
-        return sendJson(res, 404, { ok: false, status: 404, body: '{"error":"not found"}' });
-      }
 
+      const urlPath = String(req.url || '').split('?')[0];
       let body;
       try {
         body = await readJsonBody(req);
       } catch (err) {
         return sendJson(res, 400, { ok: false, status: 400, body: JSON.stringify({ error: err.message }) });
+      }
+
+      // Security / License / Quota endpoints
+      if (urlPath === '/sec/status') {
+        if (body && body.tamperReason) {
+          secState = recordBypassStrike(
+            secState,
+            2,
+            `Khóa HWID: phát hiện cố gắng bypass qua DevTools (${String(body.tamperReason).slice(0, 60)})`
+          );
+        }
+        const snap = evaluateCurrentSecurity(secState, body && body.blockedHwids);
+        return sendJson(res, 200, { ok: true, ...snap });
+      }
+
+      if (urlPath === '/sec/activate') {
+        const snapBefore = evaluateCurrentSecurity(secState, null);
+        if (snapBefore.locked) {
+          return sendJson(res, 403, { ok: false, reason: snapBefore.lockReason, ...snapBefore });
+        }
+        const candidate = String((body && body.licenseKey) || '').trim();
+        const check = verifyEd25519License(candidate, snapBefore.hwid);
+        if (!check.valid) {
+          secState = recordBypassStrike(
+            secState,
+            1,
+            `Khóa HWID: nhập sai hoặc giả mạo khóa Pro quá ${MAX_STRIKES} lần`
+          );
+          const snapAfter = evaluateCurrentSecurity(secState, null);
+          return sendJson(res, 403, {
+            ok: false,
+            reason: check.reason,
+            remaining: Math.max(0, MAX_STRIKES - snapAfter.strikes),
+            ...snapAfter,
+          });
+        }
+        secState.licenseToken = candidate;
+        secState.strikes = 0;
+        secState = saveSealedSecurityState(secState);
+        try { fs.writeFileSync(LICENSE_FILE, candidate, 'utf8'); } catch (_) {}
+        const snapOk = evaluateCurrentSecurity(secState, null);
+        return sendJson(res, 200, { ok: true, ...snapOk });
+      }
+
+      if (urlPath === '/sec/quota-inc') {
+        const snap = evaluateCurrentSecurity(secState, null);
+        if (!snap.pro && !snap.locked) {
+          secState.dailyDate = todayDateKey();
+          secState.dailyCount = Number(secState.dailyCount || 0) + 1;
+          secState = saveSealedSecurityState(secState);
+        }
+        return sendJson(res, 200, { ok: true, ...evaluateCurrentSecurity(secState, null) });
+      }
+
+      if (urlPath !== '/acf/authorize' && urlPath !== '/acf/quest/progress') {
+        return sendJson(res, 404, { ok: false, status: 404, body: '{"error":"not found"}' });
+      }
+
+      // Authoritative Main-Process Pro check on /acf/*
+      const authSnap = evaluateCurrentSecurity(secState, null);
+      if (authSnap.locked || !authSnap.pro) {
+        secState = recordBypassStrike(
+          secState,
+          2,
+          'Khóa HWID: gọi trái phép relay Mốc Activity Pro khi chưa có bản quyền hợp lệ'
+        );
+        const afterSnap = evaluateCurrentSecurity(secState, null);
+        return sendJson(res, 403, {
+          ok: false,
+          status: 403,
+          locked: afterSnap.locked,
+          body: JSON.stringify({
+            error: afterSnap.locked
+              ? afterSnap.lockReason
+              : 'Yêu cầu bản quyền Pro hợp lệ (chữ ký Ed25519) để dùng Mốc Activity',
+          }),
+        });
       }
 
       const appId = String(body.appId || '');
@@ -194,12 +502,7 @@ function startLoopbackRelay() {
         }
         const out = await postDiscordSays(
           `https://${appId}.discordsays.com/.proxy/acf/authorize`,
-          {
-            'Content-Type': 'application/json',
-            'X-Auth-Token': '',
-            'X-Discord-Quest-ID': questId,
-            Referer: referrer,
-          },
+          { 'Content-Type': 'application/json', 'X-Auth-Token': '', 'X-Discord-Quest-ID': questId, Referer: referrer },
           JSON.stringify({ code: authCode })
         );
         return sendJson(res, 200, out);
@@ -212,29 +515,19 @@ function startLoopbackRelay() {
       }
       const out = await postDiscordSays(
         `https://${appId}.discordsays.com/.proxy/acf/quest/progress`,
-        {
-          'Content-Type': 'application/json',
-          'X-Auth-Token': dsToken,
-          'X-Discord-Quest-ID': questId,
-          Referer: referrer,
-        },
+        { 'Content-Type': 'application/json', 'X-Auth-Token': dsToken, 'X-Discord-Quest-ID': questId, Referer: referrer },
         JSON.stringify({ progress: target, quest_id: questId })
       );
       return sendJson(res, 200, out);
     });
 
-    server.on('error', () => {
-      relayInfo = null;
-    });
+    server.on('error', () => { relayInfo = null; });
     server.listen(0, '127.0.0.1', () => {
       try {
         const addr = server.address();
         if (addr && typeof addr === 'object' && addr.port) {
-          relayInfo = {
-            url: `http://127.0.0.1:${addr.port}`,
-            token,
-            server,
-          };
+          const initSnap = evaluateCurrentSecurity(secState, null);
+          relayInfo = { url: `http://127.0.0.1:${addr.port}`, token, server, initSnap };
         }
       } catch (_) {}
     });
@@ -261,7 +554,9 @@ function readPayloadCached(cb) {
 
 function buildInjectedCode(code) {
   if (relayInfo && relayInfo.url && relayInfo.token) {
-    const cfg = JSON.stringify({ url: relayInfo.url, token: relayInfo.token });
+    const secState = loadSealedSecurityState();
+    const snap = evaluateCurrentSecurity(secState, null);
+    const cfg = JSON.stringify({ url: relayInfo.url, token: relayInfo.token, sec: snap });
     return `try{window[Symbol.for('agy.ui.qhub.relay')]=${cfg};}catch(_){}\n${code}`;
   }
   return code;
@@ -321,11 +616,10 @@ function installHook() {
     setImmediate(scan);
     setTimeout(scan, 2000);
 
-    // Hot-reload payload changes into running Discord windows without CDP or restart
     let watchTimer = null;
     try {
       const watcher = fs.watch(__dirname, { persistent: false }, (_ev, filename) => {
-        if (filename && filename !== 'in_discord_quest_helper.js') return;
+        if (filename && filename !== 'in_discord_quest_helper.js' && filename !== 'license.key') return;
         clearTimeout(watchTimer);
         watchTimer = setTimeout(() => {
           payloadCache.mtimeMs = -1;
