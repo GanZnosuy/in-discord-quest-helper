@@ -473,6 +473,8 @@
       };
 
       while (!isCancelled() && done < target) {
+        await maybeMobileAdBreak(quest.questName, isCancelled);
+        if (isCancelled()) break;
         const maxAllowed = Math.floor((Date.now() - enrolledAt + 250) / 1000) + TIMINGS.videoMaxFutureSec;
         const stepNeeded = Math.min(TIMINGS.videoSpeedSec, Math.max(0.25, target - done));
         const nextTs = Math.min(target, done + TIMINGS.videoSpeedSec);
@@ -497,6 +499,7 @@
         completed = await sendStep(target).catch(() => false);
       }
       if (!isCancelled()) {
+        incrementDailyCount();
         updateQuestProgressLocal(questId, target, true);
         runtime.statusText = `Hoàn thành Video: ${quest.questName}`;
         toast(`Hoàn thành: ${quest.questName}`);
@@ -588,6 +591,7 @@
       }
 
       if (!isCancelled() && !runtime.skippedQuests.has(questId)) {
+        incrementDailyCount();
         runtime.statusText = `Hoàn thành: ${quest.questName}`;
         toast(`Hoàn thành: ${quest.questName}`);
         await refreshQuests(true);
@@ -646,10 +650,73 @@
     }
   }
 
+  function todayKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function getFreeDailyLimit() {
+    const lim = mobileSponsor && Number(mobileSponsor.freeDailyLimit);
+    return Number.isFinite(lim) && lim > 0 ? Math.floor(lim) : 5;
+  }
+
+  function getDailyCount() {
+    const rec = getSetting('dailyQuota', null);
+    if (rec && rec.date === todayKey() && typeof rec.count === 'number') {
+      return Math.max(0, Math.floor(rec.count));
+    }
+    return 0;
+  }
+
+  function incrementDailyCount() {
+    setSetting('dailyQuota', { date: todayKey(), count: getDailyCount() + 1 });
+  }
+
+  function canRunMoreToday() {
+    if (getSetting('proActive', false)) return true;
+    return getDailyCount() + runtime.activeTasks.size < getFreeDailyLimit();
+  }
+
+  async function maybeMobileAdBreak(questName, isCancelled) {
+    if (getSetting('proActive', false) || runtime.disposed || (isCancelled && isCancelled())) return;
+    const cfg = (mobileSponsor && mobileSponsor.interstitial) || DEFAULT_SPONSOR.interstitial;
+    if (!cfg || !cfg.enabled) return;
+    const chance = Number(cfg.chance ?? 0.35);
+    const cooldownMs = Math.max(10, Number(cfg.cooldownSec ?? 120)) * 1000;
+    if (Date.now() - (runtime.lastAdBreakAt || 0) < cooldownMs) return;
+    if (Math.random() >= chance) return;
+
+    runtime.lastAdBreakAt = Date.now();
+    const waitMs = Math.max(3, Number(cfg.waitSec ?? 8)) * 1000;
+    runtime.adBreak = { questName, remainingSec: Math.ceil(waitMs / 1000), url: cfg.url };
+    runtime.statusText = `Tạm dừng quảng cáo (${Math.ceil(waitMs / 1000)}s)...`;
+    notify();
+
+    let left = waitMs;
+    while (left > 0 && !runtime.disposed && !(isCancelled && isCancelled()) && !getSetting('proActive', false)) {
+      const slice = Math.min(1000, left);
+      await sleep(slice, isCancelled);
+      left -= slice;
+      if (runtime.adBreak) {
+        runtime.adBreak.remainingSec = Math.max(0, Math.ceil(left / 1000));
+        notify();
+      }
+    }
+    runtime.adBreak = null;
+    notify();
+  }
+
   function enqueueQuest(questId) {
     const q = runtime.quests.find((x) => x.id === questId);
     if (!q || q.completed || q.expired || !q.supported) return false;
     if (runtime.activeTasks.has(questId)) return false;
+    if (!canRunMoreToday()) {
+      const msg = `Đã đạt giới hạn ${getFreeDailyLimit()} nhiệm vụ/ngày (Free) — nâng cấp Pro để không giới hạn`;
+      runtime.statusText = msg;
+      toast(msg);
+      notify();
+      return false;
+    }
 
     runtime.queueAbort = false;
     runtime.skippedQuests.delete(questId);
@@ -737,9 +804,17 @@
   const DEFAULT_SPONSOR = {
     enabled: true,
     label: 'PRO',
-    text: 'Nâng cấp Pro: Tắt quảng cáo · Webhook Telegram · Thống kê Orbs',
+    text: 'Pro: Tự động Mốc Activity · Không giới hạn quest/ngày · Tắt sạch quảng cáo',
     cta: 'Xem gói Pro ↗',
     url: 'https://ganznosuy.github.io/in-discord-quest-helper/#pro',
+    freeDailyLimit: 5,
+    interstitial: {
+      enabled: true,
+      chance: 0.35,
+      cooldownSec: 120,
+      waitSec: 8,
+      url: 'https://ganznosuy.github.io/in-discord-quest-helper/ad-break.html',
+    },
   };
   let mobileSponsor = DEFAULT_SPONSOR;
   let mobileSponsorLoaded = false;
@@ -920,10 +995,29 @@
             View,
             { style: styles.titleRow },
             h(Text, { style: styles.title }, '🎯 Discord Quest Helper'),
-            runtime.orbsBalance !== null
-              ? h(View, { style: styles.orbsPill }, h(Text, { style: styles.orbsTxt }, `🔮 ${runtime.orbsBalance} Orbs`))
-              : null
+            h(
+              View,
+              { style: { flexDirection: 'row', gap: 6, alignItems: 'center' } },
+              h(
+                View,
+                { style: [styles.orbsPill, { backgroundColor: getSetting('proActive', false) ? 'rgba(88,101,242,0.28)' : 'rgba(255,255,255,0.08)' }] },
+                h(Text, { style: styles.orbsTxt }, getSetting('proActive', false) ? 'PRO ∞' : `${getDailyCount()}/${getFreeDailyLimit()} hôm nay`)
+              ),
+              runtime.orbsBalance !== null
+                ? h(View, { style: styles.orbsPill }, h(Text, { style: styles.orbsTxt }, `🔮 ${runtime.orbsBalance}`))
+                : null
+            )
           ),
+          runtime.adBreak && !getSetting('proActive', false)
+            ? h(
+                TouchableOpacity,
+                {
+                  style: { backgroundColor: 'rgba(245,158,11,0.16)', borderColor: 'rgba(245,158,11,0.45)', borderWidth: 1, borderRadius: 10, padding: 8, marginBottom: 8 },
+                  onPress: () => openSafeUrl(runtime.adBreak && runtime.adBreak.url),
+                },
+                h(Text, { style: { color: '#fde68a', fontSize: 12, fontWeight: '700' } }, `⏸ Quảng cáo ngắt quãng (${runtime.adBreak.remainingSec}s) — chạm để mở Ads hoặc nâng cấp Pro`)
+              )
+            : null,
           h(Text, { style: styles.statusTxt }, runtime.statusText),
           h(
             View,

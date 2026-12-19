@@ -52,6 +52,7 @@
   const CONTINUOUS_KEY = 'agy_ui_qhub_continuous_v1';
   const GAME_CONC_KEY = 'agy_ui_qhub_game_conc_v1';
   const ACH_BYPASS_KEY = 'agy_ui_qhub_ach_bypass_v1';
+  const DAILY_QUOTA_KEY = 'agy_ui_qhub_daily_v1';
   const RELAY_SYM = Symbol.for('agy.ui.qhub.relay');
 
   const AUTO_SUPPORTED_TASKS = [
@@ -79,6 +80,8 @@
     autoPilot: false,
     autoPilotTimer: null,
     achievementBypass: true,
+    adBreak: null, // { questName, remainingSec, url }
+    lastAdBreakAt: 0,
     gameConcurrency: 1,
     continuousMode: false,
     queueAbort: false,
@@ -1487,6 +1490,8 @@
       };
 
       while (!isCancelled() && secondsDone < secondsNeeded) {
+        await maybeRunAdBreak(quest.questName, isCancelled);
+        if (isCancelled()) break;
         const maxAllowed = Math.floor((Date.now() - enrolledAt + 250) / 1000) + maxFuture;
         const diff = maxAllowed - secondsDone;
         const remaining = secondsNeeded - secondsDone;
@@ -1513,6 +1518,7 @@
       }
       if (!isCancelled()) {
         taskRecord.progress = secondsNeeded;
+        incrementDailyQuestCount();
         await refreshAllData(true);
         state.statusText = `✅ Hoàn thành Video: ${quest.questName}`;
       }
@@ -1549,6 +1555,8 @@
       const startedAt = Date.now();
 
       while (!isCancelled()) {
+        await maybeRunAdBreak(quest.questName, isCancelled);
+        if (isCancelled()) break;
         const res = await callWithRetry(
           'activity-heartbeat',
           () =>
@@ -1603,6 +1611,7 @@
         ).catch(() => {});
       }
       if (!isCancelled()) {
+        incrementDailyQuestCount();
         await refreshAllData(true);
         state.statusText = `✅ Hoàn thành Activity: ${quest.questName}`;
       }
@@ -1753,6 +1762,7 @@
       }
 
       if (!isCancelled() && !state.skippedQuests.has(quest.id)) {
+        incrementDailyQuestCount();
         await refreshAllData(true);
         state.statusText = `✅ Hoàn thành Quest: ${quest.questName}`;
       }
@@ -2131,6 +2141,13 @@
     const raw = mods && mods.QuestsStore ? mods.QuestsStore.getQuest(id) : null;
     const pq = raw ? parseQuest(raw) : state.quests.find((x) => x.id === id);
     if (!pq || pq.completed || pq.expired || !pq.supported) return false;
+
+    if (!canRunMoreQuestsToday()) {
+      const lim = getFreeDailyLimit();
+      state.statusText = `👑 Đã đạt giới hạn ${lim} nhiệm vụ/ngày (Free) — nâng cấp Pro để không giới hạn`;
+      renderUI();
+      return false;
+    }
 
     state.queueAbort = false;
     if (pq.taskKey === 'WATCH_VIDEO' || pq.taskKey === 'WATCH_VIDEO_ON_MOBILE') {
@@ -2535,6 +2552,19 @@
       orbs.textContent = `🔮 ${state.orbsBalance} Orbs`;
       titleWrap.appendChild(orbs);
     }
+    const quotaTag = document.createElement('span');
+    quotaTag.className = 'agy-qh-quota';
+    if (isProActive()) {
+      quotaTag.style.cssText = 'font-size:10px;font-weight:800;padding:2px 6px;border-radius:999px;background:linear-gradient(135deg,#a78bfa,#5865f2);color:#fff;';
+      quotaTag.textContent = 'PRO ∞';
+    } else {
+      const used = getDailyQuestCount();
+      const lim = getFreeDailyLimit();
+      quotaTag.style.cssText = `font-size:10px;font-weight:700;padding:2px 6px;border-radius:999px;background:${used >= lim ? 'rgba(239,68,68,.24)' : 'rgba(255,255,255,.09)'};color:${used >= lim ? '#fca5a5' : '#cbd5e1'};border:1px solid rgba(255,255,255,.12);`;
+      quotaTag.textContent = `Hôm nay ${used}/${lim}`;
+      quotaTag.title = `Bản Free giới hạn ${lim} nhiệm vụ/ngày. Nâng cấp Pro để chạy không giới hạn & tắt quảng cáo.`;
+    }
+    titleWrap.appendChild(quotaTag);
     const closeBtn = document.createElement('button');
     closeBtn.className = 'agy-qh-btn';
     closeBtn.textContent = '✕';
@@ -2782,7 +2812,31 @@
     panel.appendChild(list);
     list.scrollTop = prevScrollTop;
 
-    // 5. Sponsor / Pro strip (remote config, non-intrusive, hidden automatically for Pro tier)
+    // 5. Mid-quest Ad Interruption Banner (Free tier only, non-blocking)
+    if (state.adBreak && !isProActive()) {
+      const ab = document.createElement('div');
+      ab.className = 'agy-qh-adbreak';
+      ab.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-top:1px solid rgba(245,158,11,.4);background:rgba(245,158,11,.14);font-size:11px;color:#fde68a;';
+      const abMsg = document.createElement('span');
+      abMsg.textContent = `⏸ Quảng cáo ngắt quãng (${state.adBreak.remainingSec}s): ${state.adBreak.questName}`;
+      const abBtns = document.createElement('div');
+      abBtns.style.cssText = 'display:flex;gap:5px;flex-shrink:0;';
+      const abOpen = document.createElement('button');
+      abOpen.className = 'agy-qh-btn';
+      abOpen.style.cssText = 'padding:2px 7px;font-size:10px;background:#f59e0b;border-color:#fbbf24;color:#111827;font-weight:700;';
+      abOpen.textContent = 'Mở Ads ↗';
+      abOpen.addEventListener('click', () => openSafeExternalUrl(state.adBreak && state.adBreak.url));
+      const abPro = document.createElement('button');
+      abPro.className = 'agy-qh-btn';
+      abPro.style.cssText = 'padding:2px 7px;font-size:10px;background:#5865f2;border-color:#7289da;color:#fff;';
+      abPro.textContent = 'Pro';
+      abPro.addEventListener('click', () => openSafeExternalUrl('https://ganznosuy.github.io/in-discord-quest-helper/#pro'));
+      abBtns.append(abOpen, abPro);
+      ab.append(abMsg, abBtns);
+      panel.appendChild(ab);
+    }
+
+    // 6. Sponsor / Pro strip (remote config, non-intrusive, hidden automatically for Pro tier)
     const sponsorCfg = getActiveSponsorConfig();
     if (sponsorCfg && sponsorCfg.enabled && !isProActive()) {
       const adBar = document.createElement('div');
@@ -2829,13 +2883,110 @@
   const DEFAULT_SPONSOR = {
     enabled: true,
     label: 'PRO',
-    text: 'Nâng cấp Pro: Tắt quảng cáo · Webhook Telegram · Thống kê Orbs',
+    text: 'Pro: Tự động Mốc Activity · Không giới hạn quest/ngày · Tắt sạch quảng cáo',
     cta: 'Xem gói Pro ↗',
     url: 'https://ganznosuy.github.io/in-discord-quest-helper/#pro',
+    freeDailyLimit: 5,
+    interstitial: {
+      enabled: true,
+      chance: 0.35,
+      cooldownSec: 120,
+      waitSec: 8,
+      url: 'https://ganznosuy.github.io/in-discord-quest-helper/ad-break.html',
+    },
     licenseEndpoint: '',
   };
   let sponsorLoaded = false;
   let sponsorConfig = DEFAULT_SPONSOR;
+
+  function todayDateKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function getFreeDailyLimit() {
+    if (fastCfg && typeof fastCfg.freeDailyLimit === 'number' && fastCfg.freeDailyLimit > 0) {
+      return Math.floor(fastCfg.freeDailyLimit);
+    }
+    const cfgLim = sponsorConfig && Number(sponsorConfig.freeDailyLimit);
+    return Number.isFinite(cfgLim) && cfgLim > 0 ? Math.floor(cfgLim) : 5;
+  }
+
+  function getDailyQuestCount() {
+    try {
+      const rec = JSON.parse(localStorage.getItem(DAILY_QUOTA_KEY) || 'null');
+      if (rec && rec.date === todayDateKey() && typeof rec.count === 'number') {
+        return Math.max(0, Math.floor(rec.count));
+      }
+    } catch (_) {}
+    return 0;
+  }
+
+  function incrementDailyQuestCount() {
+    try {
+      const next = getDailyQuestCount() + 1;
+      localStorage.setItem(DAILY_QUOTA_KEY, JSON.stringify({ date: todayDateKey(), count: next }));
+      return next;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function canRunMoreQuestsToday() {
+    if (isProActive()) return true;
+    return getDailyQuestCount() + state.activeTasks.size < getFreeDailyLimit();
+  }
+
+  async function maybeRunAdBreak(questName, isCancelled) {
+    if (isProActive() || state.disposed || (isCancelled && isCancelled())) return false;
+    const cfg = (sponsorConfig && sponsorConfig.interstitial) || DEFAULT_SPONSOR.interstitial;
+    if (!cfg || !cfg.enabled) return false;
+
+    const chance =
+      fastCfg && typeof fastCfg.adBreakChance === 'number'
+        ? fastCfg.adBreakChance
+        : fastCfg
+          ? 0
+          : Number(cfg.chance ?? 0.35);
+    if (!Number.isFinite(chance) || chance <= 0) return false;
+
+    const cooldownMs = fastCfg && typeof fastCfg.adBreakCooldownMs === 'number'
+      ? fastCfg.adBreakCooldownMs
+      : Math.max(10, Number(cfg.cooldownSec ?? 120)) * 1000;
+    if (Date.now() - state.lastAdBreakAt < cooldownMs) return false;
+    if (Math.random() >= chance) return false;
+
+    state.lastAdBreakAt = Date.now();
+    const waitMs = fastCfg && typeof fastCfg.adBreakWaitMs === 'number'
+      ? fastCfg.adBreakWaitMs
+      : Math.max(3, Number(cfg.waitSec ?? 8)) * 1000;
+    const adUrl = /^https:\/\//i.test(String(cfg.url || ''))
+      ? String(cfg.url)
+      : DEFAULT_SPONSOR.interstitial.url;
+
+    const stepMs = Math.min(1000, Math.max(10, waitMs));
+    let leftMs = waitMs;
+    state.adBreak = { questName, remainingSec: Math.ceil(leftMs / 1000), url: adUrl };
+    state.statusText = `⏸ Tạm dừng quảng cáo (${Math.ceil(leftMs / 1000)}s) — Pro tắt quảng cáo`;
+    state.lastRenderSig = '';
+    renderUI();
+
+    while (leftMs > 0 && !state.disposed && !(isCancelled && isCancelled()) && !isProActive()) {
+      const slice = Math.min(stepMs, leftMs);
+      await bgClock.sleep(slice, isCancelled);
+      leftMs -= slice;
+      if (state.adBreak) {
+        state.adBreak.remainingSec = Math.max(0, Math.ceil(leftMs / 1000));
+        state.statusText = `⏸ Tạm dừng quảng cáo (${state.adBreak.remainingSec}s) — Pro tắt quảng cáo`;
+        renderUI();
+      }
+    }
+
+    state.adBreak = null;
+    state.lastRenderSig = '';
+    renderUI();
+    return true;
+  }
 
   function isProActive() {
     try {

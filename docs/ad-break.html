@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tạm dừng quảng cáo — In-Discord Quest Helper</title>
+  <meta name="robots" content="noindex" />
+  <!--
+    GOOGLE ADSENSE SETUP (sau khi domain/site được Google AdSense duyệt):
+    1. Bỏ comment thẻ script bên dưới và thay ca-pub-XXXXXXXXXXXXXXXX bằng Publisher ID của bạn.
+    2. Bỏ comment thẻ <ins class="adsbygoogle"> ở khối .ad-slot và thay data-ad-slot.
+    Lưu ý: Google AdSense không được phép nhúng trực tiếp trong Electron/discord.com,
+    nên app sẽ mở trang web riêng này khi bản Free gặp quãng nghỉ quảng cáo.
+  -->
+  <!-- <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-XXXXXXXXXXXXXXXX" crossorigin="anonymous"></script> -->
+  <style>
+    :root { --bg:#090a0f; --card:#141722; --line:rgba(255,255,255,.1); --text:#f3f4f8; --sub:#9ea7bd; --blurple:#5865f2; --violet:#a78bfa; --green:#10b981; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px; font-family: system-ui, -apple-system, sans-serif; background: radial-gradient(700px 400px at 50% 0%, rgba(88,101,242,.2), transparent 65%), var(--bg); color: var(--text); }
+    .card { max-width: 560px; width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 24px; text-align: center; box-shadow: 0 24px 60px rgba(0,0,0,.55); }
+    h1 { margin: 0 0 8px; font-size: 20px; }
+    p { margin: 0 0 16px; color: var(--sub); font-size: 14px; line-height: 1.5; }
+    .ad-slot {
+      min-height: 250px; border-radius: 14px; border: 1px dashed rgba(167,139,250,.45);
+      background: rgba(88,101,242,.08); display: grid; place-items: center; padding: 18px;
+      margin-bottom: 16px; color: #c7d2fe; font-size: 13px;
+    }
+    .timer { font-size: 13px; color: #34d399; font-weight: 700; margin-bottom: 14px; }
+    .btns { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+    a.btn, button.btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 10px 16px; border-radius: 10px; border: 0; text-decoration: none;
+      font-weight: 700; font-size: 13.5px; cursor: pointer;
+    }
+    .btn-pro { background: linear-gradient(135deg, var(--blurple), var(--violet)); color: #fff; }
+    .btn-ghost { background: rgba(255,255,255,.07); color: var(--text); border: 1px solid var(--line); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>🎯 Quảng cáo duy trì bản miễn phí</h1>
+    <p>Bản <b>Free</b> giới hạn <b>5 nhiệm vụ/ngày</b> và có quãng nghỉ quảng cáo ngắn. Sau khi đếm ngược xong, bạn có thể đóng tab này để quay lại Discord.</p>
+
+    <div class="ad-slot" id="ad-slot">
+      <!-- Dán mã Google AdSense unit vào đây -->
+      <!--
+      <ins class="adsbygoogle"
+           style="display:block;width:100%;min-height:250px"
+           data-ad-client="ca-pub-XXXXXXXXXXXXXXXX"
+           data-ad-slot="YYYYYYYYYY"
+           data-ad-format="auto"
+           data-full-width-responsive="true"></ins>
+      <script>(adsbygoogle = window.adsbygoogle || []).push({});</script>
+      -->
+      <div>
+        <div style="font-weight:800;font-size:15px;margin-bottom:6px">Vị trí Google AdSense / Nhà tài trợ</div>
+        <div style="color:#9ea7bd;font-size:12.5px">Đã sẵn sàng gắn mã <code>ca-pub-...</code> ngay khi được Google duyệt.<br/>Nâng cấp Pro để tắt hoàn toàn và không giới hạn quest/ngày.</div>
+      </div>
+    </div>
+
+    <div class="timer" id="timer">Còn 8 giây để hoàn tất quãng nghỉ...</div>
+    <div class="btns">
+      <a class="btn btn-pro" href="./#pro">👑 Nâng cấp Pro (0 Ads · Không giới hạn)</a>
+      <button class="btn btn-ghost" id="close-btn" type="button" onclick="window.close()">Quay lại Discord</button>
+    </div>
+  </div>
+
+  <script>
+    let left = 8;
+    const el = document.getElementById('timer');
+    const iv = setInterval(() => {
+      left--;
+      if (left <= 0) {
+        clearInterval(iv);
+        el.textContent = '✓ Đã xong! Bạn có thể đóng tab này và tiếp tục trong Discord.';
+      } else {
+        el.textContent = `Còn ${left} giây để hoàn tất quãng nghỉ...`;
+      }
+    }, 1000);
+  </script>
+</body>
+</html>

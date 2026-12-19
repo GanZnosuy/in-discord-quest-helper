@@ -560,6 +560,7 @@ test('runs 9 mixed quests continuously to completion despite 429 & 502 errors, p
   assert.equal(Object.prototype.hasOwnProperty.call(harness.vmError, 'prepareStackTrace'), false);
 
   const code = fs.readFileSync(HELPER_PATH, 'utf8');
+  harness.context.localStorage.setItem('agy_ui_qhub_license_v1_active', '1');
   vm.runInContext(code, harness.context);
 
   const guardSym = Symbol.for('agy.ui.qhub.v131');
@@ -610,6 +611,7 @@ test('manual clicking queues multiple game quests without cancelling active runs
   harness.vmError.prepareStackTrace = sentryPrepare;
 
   const code = fs.readFileSync(HELPER_PATH, 'utf8');
+  harness.context.localStorage.setItem('agy_ui_qhub_license_v1_active', '1');
   vm.runInContext(code, harness.context);
 
   const apiHandle = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
@@ -649,6 +651,7 @@ test('supports 2x parallel desktop game spoofing and hot-upgrades cleanly over v
   harness.window.localStorage.setItem('agy_ui_qhub_game_conc_v1', '2');
 
   const code = fs.readFileSync(HELPER_PATH, 'utf8');
+  harness.context.localStorage.setItem('agy_ui_qhub_license_v1_active', '1');
   vm.runInContext(code, harness.context);
 
   assert.equal(v122Disposed, true, 'Expected legacy v122 dispose() called on upgrade');
@@ -696,6 +699,7 @@ test('auto-resumes continuous multi-quest run after Discord reload and sweeps ne
   };
 
   const code = fs.readFileSync(HELPER_PATH, 'utf8');
+  harness.context.localStorage.setItem('agy_ui_qhub_license_v1_active', '1');
   vm.runInContext(code, harness.context);
 
   const apiHandle = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
@@ -934,4 +938,42 @@ test('Free tier blocks ACHIEVEMENT_IN_ACTIVITY without calling /oauth2/authorize
   await api.runAll();
   assert.equal(oauthCalled, false, 'Free tier must never call /oauth2/authorize');
   assert.ok(!harness.questMap.get(qid).userStatus.completedAt);
+});
+
+test('Free tier enforces 5 quests/day quota and stops 6th quest', async (t) => {
+  const today = new Date();
+  const key = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const harness = createDiscordHarness({
+    initialQuests: [makeQuest('q6', 'WATCH_VIDEO', 60)],
+  });
+  harness.context.localStorage.setItem('agy_ui_qhub_daily_v1', JSON.stringify({ date: key, count: 5 }));
+
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  assert.equal(api.enqueueQuest('q6'), false, '6th quest today must be blocked on Free tier');
+  await api.runAll();
+  assert.ok(!harness.questMap.get('q6').userStatus?.completedAt, '6th quest must not complete on Free tier');
+});
+
+test('Free tier mid-quest ad interruption pauses cleanly and resumes quest to completion', async (t) => {
+  const harness = createDiscordHarness({
+    initialQuests: [makeQuest('v_ad', 'WATCH_VIDEO', 60)],
+  });
+  harness.window[Symbol.for('agy.ui.qhub.test_timings')] = {
+    ...harness.window[Symbol.for('agy.ui.qhub.test_timings')],
+    adBreakChance: 1.0,
+    adBreakWaitMs: 60,
+    adBreakCooldownMs: 0,
+  };
+
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  await api.runAll();
+  assert.ok(harness.questMap.get('v_ad').userStatus?.completedAt, 'quest must resume and finish after ad break');
+  const saved = JSON.parse(harness.context.localStorage.getItem('agy_ui_qhub_daily_v1') || '{}');
+  assert.equal(saved.count, 1, 'daily counter must increment after completion');
 });
