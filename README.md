@@ -223,6 +223,6 @@ in-discord-quest-helper/
 - **Phiên bản Free**: giới hạn **5 nhiệm vụ/ngày**, có quãng nghỉ quảng cáo nâng cấp Pro `15s` giữa nhiệm vụ.
 - **Phiên bản Pro**: đề xuất `29.000đ/tháng` · `69.000đ/3 tháng` · `149.000đ trọn đời` (quốc tế `$2/tháng` · `$9 trọn đời`) — **không giới hạn quest/ngày**, **tự động hoàn thành `ACHIEVEMENT_IN_ACTIVITY` (Mốc Activity)**, tắt 100% quảng cáo & chờ đợi, kích hoạt bằng khóa **Ed25519 + HWID**.
 - **Giấy phép ([LICENSE](./LICENSE))**: mô hình hai tầng theo phong cách **Remotion License**:
-  - **Free License**: miễn phí cho cá nhân, phi lợi nhuận, đánh giá/giáo dục và nhóm nhỏ tối đa **3 người**.
-  - **Pro & Company License**: bắt buộc khi mở khóa tính năng Pro, đội nhóm/doanh nghiệp **> 3 người** hoặc mục đích thương mại. Nghiêm cấm sao chép tạo sản phẩm cạnh tranh, bán lại, xóa ghi công hoặc bypass cơ chế bản quyền.
+  - **Free License**: chỉ miễn phí cho **1 cá nhân** sử dụng phi thương mại trên thiết bị riêng.
+  - **Pro & Commercial License**: bắt buộc khi mở khóa tính năng Pro, sử dụng từ **2 người trở lên** hoặc mục đích thương mại. Nghiêm cấm sao chép tạo sản phẩm cạnh tranh, bán lại, xóa ghi công hoặc bypass cơ chế bản quyền.
 - **Bảo mật & ToS**: toàn bộ request chạy cục bộ trong phiên Discord của bạn, không gửi token hay dữ liệu cá nhân ra ngoài. Tự động hóa nhiệm vụ có thể trái Điều khoản dịch vụ (ToS) của Discord — người dùng tự chịu trách nhiệm khi sử dụng.

@@ -3,48 +3,43 @@
 Copyright (c) 2026 GanZnosuy. All rights reserved.
 
 This project uses a **source-available, dual-tier license** modeled after the
-Remotion License: free for individuals, non-profits, evaluation, and small teams
-under the Free tier terms below, and licensed separately for Pro features,
-commercial services, and organizations exceeding three (3) people.
+Remotion License: free for a **single individual (1 person)** under the Free
+tier terms below, and licensed separately for Pro features, commercial use, or
+any team / organization of more than one (1) person.
 
 ---
 
-## 1. Free License
+## 1. Free License (1 Person Only)
 
 You may download, inspect, and use the official Free release of In-Discord Quest
-Helper **at no cost** without prior registration if you qualify as one of the
-following:
+Helper **at no cost** without prior registration if you qualify as:
 
-- **Individuals:** Personal, non-commercial use on your own device(s) within the
-  Free tier feature limits.
-- **Small Teams (up to 3 people):** Internal, non-commercial evaluation or use
-  by a team or entity with **three (3) or fewer total personnel** (including
-  employees, founders, and contractors).
-- **Non-Profit & Educational Use:** Accredited educational institutions,
-  researchers, and registered non-profit organizations operating without profit
-  distribution.
+- **Single Individual (1 Person):** Personal, non-commercial use by **one (1)
+  individual** on their own personal device(s), within Free tier feature limits.
 - **Security Auditing:** Viewing the published source code strictly to verify
-  safety and privacy.
+  safety and privacy for your own personal use.
+
+Sharing a single Free license setup across multiple people, teams, or accounts
+operated for others is not permitted under the Free License.
 
 ---
 
-## 2. Pro License & Company License
+## 2. Pro License & Commercial License
 
-A valid, paid **Pro License** (Ed25519 HWID-bound key issued by GanZnosuy) or
-written **Company / Commercial License** is required for any of the following:
+A valid, paid **Pro License** (bound to your device) or written **Commercial
+License** from GanZnosuy is required for any of the following:
 
 - **Pro Feature Access:** Unlocking Pro-tier capabilities including unlimited
-  daily quests, ad-free operation (no 15-second interstitials), and automated
-  `ACHIEVEMENT_IN_ACTIVITY` workflows.
-- **Organizations Over 3 People:** Any for-profit company, agency, or team with
-  **more than three (3) total personnel**.
+  daily quests, ad-free operation, and automated Activity Milestones.
+- **More Than 1 Person:** Any team, group, agency, or organization with **two
+  (2) or more people**.
 - **Commercial Operations:** Any commercial use, paid service, automated farm,
   bundling with another product, or revenue-generating workflow.
 
-License keys issued under the Pro License are cryptographically bound to the
-registered Hardware ID (`HWID`) and may not be shared, transferred, or resold.
+Pro license keys are cryptographically bound to the registered Hardware ID and
+may not be shared, transferred, or resold.
 
-To inquire about Pro or Company licensing, visit:
+To inquire about Pro or Commercial licensing, visit:
 https://ganznosuy.github.io/in-discord-quest-helper/#license
 
 ---
@@ -60,8 +55,8 @@ from GanZnosuy:
 2. **No Unauthorized Commercialization:** Sell, rent, lease, sublicense, or
    re-license this Software or any derivative work.
 3. **No Circumvention or Tampering:** Strip, patch, bypass, disable, or tamper
-   with Ed25519 license verification, HWID binding or lockout enforcement, daily
-   usage limits, or advertising/sponsor modules.
+   with license verification, HWID binding or lockout enforcement, daily usage
+   limits, or advertising/sponsor modules.
 4. **Preserve Attribution:** Remove or alter copyright notices, author credit,
    or this License file.
 
