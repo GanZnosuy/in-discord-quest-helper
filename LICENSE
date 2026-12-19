@@ -1,21 +1,44 @@
-MIT License
+GanZnosuy Source-Available License v1.0 (Personal Use Only)
 
-Copyright (c) 2026 GanZnosuy
+Copyright (c) 2026 GanZnosuy. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This software and its associated documentation files (the "Software") are made
+available in source-available form strictly for transparency, security auditing,
+and personal, non-commercial use.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. PERMITTED USES
+   You are granted a limited, non-exclusive, non-transferable, revocable license
+   to:
+   a) View and inspect the source code for personal security verification.
+   b) Download and run unmodified official releases of the Software for your own
+      personal, non-commercial use.
+   c) Submit bug reports or pull requests directly to the official repository.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+2. RESTRICTIONS
+   Without prior written permission from the copyright holder (GanZnosuy), you
+   may NOT:
+   a) Sell, rent, lease, sublicense, bundle, or otherwise commercialize the
+      Software or any derivative work.
+   b) Redistribute, mirror, or publish modified versions or competing forks of
+      the Software (including rebranding or removing author attribution).
+   c) Strip, bypass, tamper with, or disable licensing checks, Pro tier gates,
+      or sponsor/advertising notices included in official builds.
+   d) Use the Software in any paid service, SaaS, account-farming farm, or
+      commercial automation offering.
+
+3. PRO / COMMERCIAL LICENSING
+   Commercial licenses, white-label rights, or Pro tier access may be granted
+   separately by the copyright holder. See the official website for current
+   terms and contact details:
+   https://ganznosuy.github.io/in-discord-quest-helper/
+
+4. DISCLAIMER & NO WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, ACCOUNT ACTIONS, OR OTHER
+   LIABILITY ARISING FROM OR IN CONNECTION WITH THE SOFTWARE.
+
+Note: Commits prior to the adoption of this license remain governed by the
+terms published at the time of those commits. All current and future versions
+are governed exclusively by the GanZnosuy Source-Available License v1.0.

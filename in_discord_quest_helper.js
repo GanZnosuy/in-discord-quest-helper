@@ -2495,7 +2495,31 @@
     panel.appendChild(list);
     list.scrollTop = prevScrollTop;
 
-    // 5. Footer Status
+    // 5. Sponsor / Pro strip (remote config, non-intrusive, hidden automatically for Pro tier)
+    const sponsorCfg = getActiveSponsorConfig();
+    if (sponsorCfg && sponsorCfg.enabled && !isProActive()) {
+      const adBar = document.createElement('div');
+      adBar.className = 'agy-qh-ad';
+      adBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-top:1px solid rgba(255,255,255,.07);background:linear-gradient(90deg,rgba(88,101,242,.12),rgba(168,85,247,.08));font-size:11px;color:#cbd5e1;';
+      const adLeft = document.createElement('div');
+      adLeft.style.cssText = 'display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;';
+      const adTag = document.createElement('span');
+      adTag.style.cssText = 'flex-shrink:0;font-size:9.5px;font-weight:800;letter-spacing:.4px;padding:1px 5px;border-radius:4px;background:rgba(168,85,247,.28);color:#e9d5ff;border:1px solid rgba(192,132,252,.35);';
+      adTag.textContent = sponsorCfg.label || 'SPONSOR';
+      const adTxt = document.createElement('span');
+      adTxt.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+      adTxt.textContent = sponsorCfg.text || '';
+      adLeft.append(adTag, adTxt);
+      const adBtn = document.createElement('button');
+      adBtn.className = 'agy-qh-btn';
+      adBtn.style.cssText = 'flex-shrink:0;padding:2px 7px;font-size:10.5px;background:#5865f2;border-color:#7289da;color:#fff;';
+      adBtn.textContent = sponsorCfg.cta || 'Xem ↗';
+      adBtn.addEventListener('click', () => openSafeExternalUrl(sponsorCfg.url));
+      adBar.append(adLeft, adBtn);
+      panel.appendChild(adBar);
+    }
+
+    // 6. Footer Status
     const ft = document.createElement('div');
     ft.className = 'agy-qh-ft';
     const stSpan = document.createElement('span');
@@ -2509,6 +2533,61 @@
     qhLink.addEventListener('click', () => openDiscordQuestHome());
     ft.append(stSpan, qhLink);
     panel.appendChild(ft);
+  }
+
+  // ==================== SPONSOR / PRO CONFIG (DYNAMIC, ZERO POPUP) ====================
+  const SPONSOR_URL = 'https://ganznosuy.github.io/in-discord-quest-helper/ads.json';
+  const SPONSOR_CACHE_KEY = 'agy_ui_qhub_sponsor_v1';
+  const LICENSE_KEY_STORAGE = 'agy_ui_qhub_license_v1';
+  const DEFAULT_SPONSOR = {
+    enabled: true,
+    label: 'PRO',
+    text: 'Nâng cấp Pro: Tắt quảng cáo · Webhook Telegram · Thống kê Orbs',
+    cta: 'Xem gói Pro ↗',
+    url: 'https://ganznosuy.github.io/in-discord-quest-helper/#pro',
+    licenseEndpoint: '',
+  };
+  let sponsorLoaded = false;
+  let sponsorConfig = DEFAULT_SPONSOR;
+
+  function isProActive() {
+    try {
+      return localStorage.getItem(LICENSE_KEY_STORAGE + '_active') === '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function openSafeExternalUrl(rawUrl) {
+    const u = String(rawUrl || '');
+    if (!/^https:\/\//i.test(u)) return;
+    try { window.open(u, '_blank', 'noopener,noreferrer'); } catch (_) {}
+  }
+
+  function getActiveSponsorConfig() {
+    if (!sponsorLoaded) {
+      sponsorLoaded = true;
+      try {
+        const cached = JSON.parse(localStorage.getItem(SPONSOR_CACHE_KEY) || 'null');
+        if (cached && cached.cfg && Date.now() - (cached.ts || 0) < 6 * 3600 * 1000) {
+          sponsorConfig = { ...DEFAULT_SPONSOR, ...cached.cfg };
+          return sponsorConfig;
+        }
+      } catch (_) {}
+      if (typeof fetch === 'function' && typeof location !== 'undefined' && /^https:/i.test(location.href || '')) {
+        fetch(SPONSOR_URL, { cache: 'no-store' })
+          .then((r) => (r && r.ok ? r.json() : null))
+          .then((cfg) => {
+            if (!cfg || typeof cfg !== 'object') return;
+            if (cfg.url && !/^https:\/\//i.test(String(cfg.url))) delete cfg.url;
+            sponsorConfig = { ...DEFAULT_SPONSOR, ...cfg };
+            try { localStorage.setItem(SPONSOR_CACHE_KEY, JSON.stringify({ ts: Date.now(), cfg: sponsorConfig })); } catch (_) {}
+            if (state.panelOpen) renderUI();
+          })
+          .catch(() => {});
+      }
+    }
+    return sponsorConfig;
   }
 
   function renderSimResults(container, allGames) {

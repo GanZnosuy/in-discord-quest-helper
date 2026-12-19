@@ -719,6 +719,45 @@
     }
   }
 
+  function openSafeUrl(rawUrl) {
+    const u = String(rawUrl || '');
+    if (!/^https:\/\//i.test(u)) return;
+    try {
+      if (urlMod && typeof urlMod.openURL === 'function') {
+        urlMod.openURL(u);
+        return;
+      }
+      if (RN.Linking && typeof RN.Linking.openURL === 'function') {
+        RN.Linking.openURL(u);
+      }
+    } catch (_) {}
+  }
+
+  const SPONSOR_URL = 'https://ganznosuy.github.io/in-discord-quest-helper/ads.json';
+  const DEFAULT_SPONSOR = {
+    enabled: true,
+    label: 'PRO',
+    text: 'Nâng cấp Pro: Tắt quảng cáo · Webhook Telegram · Thống kê Orbs',
+    cta: 'Xem gói Pro ↗',
+    url: 'https://ganznosuy.github.io/in-discord-quest-helper/#pro',
+  };
+  let mobileSponsor = DEFAULT_SPONSOR;
+  let mobileSponsorLoaded = false;
+
+  function fetchMobileSponsor() {
+    if (mobileSponsorLoaded || typeof fetch !== 'function') return;
+    mobileSponsorLoaded = true;
+    fetch(SPONSOR_URL, { cache: 'no-store' })
+      .then((r) => (r && r.ok ? r.json() : null))
+      .then((cfg) => {
+        if (!cfg || typeof cfg !== 'object') return;
+        if (cfg.url && !/^https:\/\//i.test(String(cfg.url))) delete cfg.url;
+        mobileSponsor = { ...DEFAULT_SPONSOR, ...cfg };
+        notify();
+      })
+      .catch(() => {});
+  }
+
   function openQuestHome() {
     try {
       if (urlMod && typeof urlMod.openDeeplink === 'function') {
@@ -859,6 +898,7 @@
       React.useEffect(() => {
         const cb = () => setTick((t) => t + 1);
         runtime.listeners.add(cb);
+        fetchMobileSponsor();
         refreshQuests(true).catch(() => {});
         return () => { runtime.listeners.delete(cb); };
       }, []);
@@ -1024,6 +1064,38 @@
                 actionBtn
               );
             }),
+        // Sponsor / Pro banner (dynamic, non-intrusive, hidden automatically for Pro)
+        mobileSponsor && mobileSponsor.enabled && !getSetting('proActive', false)
+          ? h(
+              TouchableOpacity,
+              {
+                style: {
+                  backgroundColor: 'rgba(88,101,242,0.14)',
+                  borderColor: 'rgba(168,85,247,0.38)',
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  padding: 12,
+                  marginTop: 6,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                },
+                onPress: () => openSafeUrl(mobileSponsor.url),
+              },
+              h(
+                View,
+                { style: { flex: 1 } },
+                h(
+                  Text,
+                  { style: { color: '#e9d5ff', fontSize: 11, fontWeight: '700', marginBottom: 2 } },
+                  mobileSponsor.label || 'SPONSOR'
+                ),
+                h(Text, { style: { color: '#e2e8f0', fontSize: 12.5 } }, mobileSponsor.text || '')
+              ),
+              h(Text, { style: { color: '#a5b4fc', fontSize: 12, fontWeight: '700' } }, mobileSponsor.cta || 'Xem ↗')
+            )
+          : null,
         // Footer link
         h(
           TouchableOpacity,

@@ -5,9 +5,10 @@ Tích hợp giao diện **Auto Quest Helper** trực tiếp ngay bên trong **Di
 Không cần mở app rời · Không cần paste code vào DevTools Console · Không gửi token hay dữ liệu cá nhân ra ngoài.
 
 [![Latest Release](https://img.shields.io/github/v/release/GanZnosuy/in-discord-quest-helper?label=Release&color=5865f2)](https://github.com/GanZnosuy/in-discord-quest-helper/releases/latest)
+[![Website](https://img.shields.io/badge/Website-Live%20Demo%20%26%20Pricing-5865f2)](https://ganznosuy.github.io/in-discord-quest-helper/)
 [![Windows Installer](https://img.shields.io/badge/Windows-1--Click%20Setup-10b981?logo=windows)](https://github.com/GanZnosuy/in-discord-quest-helper/releases/latest/download/DiscordQuestHelper-Setup.bat)
 [![Mobile Plugin](https://img.shields.io/badge/Mobile-Revenge%20%2F%20Bunny%20%2F%20Vendetta-a855f7)](https://ganznosuy.github.io/in-discord-quest-helper/mobile-plugin/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-gray)](./LICENSE)
+[![License: Source-Available](https://img.shields.io/badge/License-Source--Available%20(Personal%20Use)-orange)](./LICENSE)
 
 ---
 
@@ -214,9 +215,10 @@ in-discord-quest-helper/
 
 ---
 
-## 5. Bảo mật & Lưu ý
-- Toàn bộ thao tác gọi API chạy **cục bộ ngay trong phiên Discord của chính bạn** (sử dụng `RestAPI` / Webpack store có sẵn).
-- **Không** thu thập token, **không** gửi dữ liệu đến bất kỳ server bên thứ ba hay webhook nào.
-- Mọi script `.bat`, `.ps1`, `.js` đều để mã nguồn mở 100%, không mã hóa/obfuscate.
-- Tự động hóa nhiệm vụ có thể trái với **Điều khoản dịch vụ (ToS) của Discord** — bạn tự chịu trách nhiệm khi sử dụng.
-- Giấy phép: [MIT](./LICENSE).
+## 5. Mô hình Pro, Quảng cáo & Giấy phép
+
+- **Website & công cụ ước tính doanh thu**: https://ganznosuy.github.io/in-discord-quest-helper/
+- **Quảng cáo sạch (Sponsor Slot)**: chỉ hiển thị 1 thanh banner tĩnh nhỏ ở đáy panel (PC & Mobile), lấy cấu hình động từ [`docs/ads.json`](./docs/ads.json). Bạn có thể đổi nội dung, link, hoặc tắt quảng cáo toàn hệ thống chỉ bằng cách sửa 1 file JSON trên GitHub — **không cần người dùng cài lại app**.
+- **Định hướng gói Pro**: đề xuất `29.000đ/tháng` · `69.000đ/3 tháng` · `149.000đ trọn đời` (quốc tế `$2/tháng` · `$9 trọn đời`) — tắt 100% quảng cáo, thêm Webhook Telegram/Discord, thống kê Orbs & hỗ trợ ưu tiên.
+- **Giấy phép mới**: đã chuyển từ MIT sang **[GanZnosuy Source-Available License v1.0](./LICENSE)** (cho phép xem code kiểm chứng bảo mật và dùng cá nhân miễn phí; nghiêm cấm bán lại, phân phối lại bản sửa đổi, hoặc tắt quảng cáo/vượt khóa Pro khi chưa có sự đồng ý bằng văn bản).
+- **Bảo mật & ToS**: toàn bộ request chạy cục bộ trong phiên Discord của bạn, không gửi token hay dữ liệu cá nhân ra ngoài. Tự động hóa nhiệm vụ có thể trái Điều khoản dịch vụ (ToS) của Discord — người dùng tự chịu trách nhiệm khi sử dụng.

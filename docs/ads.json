@@ -1,0 +1,11 @@
+{
+  "enabled": true,
+  "version": 1,
+  "label": "PRO",
+  "text": "Nâng cấp Pro: Tắt quảng cáo · Webhook Telegram · Thống kê Orbs",
+  "cta": "Xem gói Pro ↗",
+  "url": "https://ganznosuy.github.io/in-discord-quest-helper/#pro",
+  "sponsorContact": "https://ganznosuy.github.io/in-discord-quest-helper/#sponsor",
+  "licenseEndpoint": "",
+  "updatedAt": "2026-12-19"
+}
