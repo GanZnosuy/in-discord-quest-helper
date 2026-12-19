@@ -1,0 +1,758 @@
+﻿import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import test from 'node:test';
+import { webcrypto } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const HELPER_PATH = path.resolve(TEST_DIR, '..', 'in_discord_quest_helper.js');
+
+function createMiniDom() {
+  const idMap = new Map();
+
+  class MiniElement {
+    constructor(tagName) {
+      this.tagName = String(tagName || 'DIV').toUpperCase();
+      this._id = '';
+      this.className = '';
+      this.style = {};
+      this.dataset = {};
+      this.children = [];
+      this.parentNode = null;
+      this._text = '';
+      this.listeners = new Map();
+      this.scrollTop = 0;
+      this.value = '';
+      this.checked = false;
+      this.disabled = false;
+      this.src = '';
+      this.classList = {
+        toggle: (cls, force) => {
+          const set = new Set(String(this.className || '').split(/\s+/).filter(Boolean));
+          const add = force === undefined ? !set.has(cls) : Boolean(force);
+          if (add) set.add(cls);
+          else set.delete(cls);
+          this.className = [...set].join(' ');
+        },
+        add: (cls) => this.classList.toggle(cls, true),
+        remove: (cls) => this.classList.toggle(cls, false),
+        contains: (cls) => new Set(String(this.className || '').split(/\s+/).filter(Boolean)).has(cls),
+      };
+    }
+    get id() { return this._id; }
+    set id(v) {
+      if (this._id && idMap.get(this._id) === this) idMap.delete(this._id);
+      this._id = String(v || '');
+      if (this._id) idMap.set(this._id, this);
+    }
+    get textContent() { return this._text; }
+    set textContent(v) {
+      for (const ch of this.children) this._unregisterTree(ch);
+      this.children = [];
+      this._text = String(v ?? '');
+    }
+    _unregisterTree(node) {
+      if (!node) return;
+      if (node._id && idMap.get(node._id) === node) idMap.delete(node._id);
+      for (const c of node.children || []) this._unregisterTree(c);
+    }
+    _registerTree(node) {
+      if (!node) return;
+      if (node._id) idMap.set(node._id, node);
+      for (const c of node.children || []) this._registerTree(c);
+    }
+    appendChild(child) {
+      if (!child) return child;
+      child.parentNode = this;
+      this.children.push(child);
+      this._registerTree(child);
+      return child;
+    }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (typeof n === 'string') {
+          const s = new MiniElement('SPAN');
+          s.textContent = n;
+          this.appendChild(s);
+        } else {
+          this.appendChild(n);
+        }
+      }
+    }
+    remove() {
+      this._unregisterTree(this);
+      if (this.parentNode) {
+        this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+        this.parentNode = null;
+      }
+    }
+    querySelector(sel) {
+      return this.querySelectorAll(sel)[0] || null;
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const match = (el) => {
+        if (sel.startsWith('#')) return el._id === sel.slice(1);
+        if (sel.startsWith('.')) return el.classList.contains(sel.slice(1));
+        const attrM = sel.match(/^\[data-([a-z0-9-]+)="([^"]+)"\]$/i);
+        if (attrM) {
+          const camel = attrM[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+          return String(el.dataset[camel] || '') === attrM[2];
+        }
+        return el.tagName === sel.toUpperCase();
+      };
+      const walk = (node) => {
+        for (const c of node.children || []) {
+          if (match(c)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    removeEventListener(type, fn) {
+      if (!this.listeners.has(type)) return;
+      this.listeners.set(type, this.listeners.get(type).filter((f) => f !== fn));
+    }
+  }
+
+  const documentElement = new MiniElement('HTML');
+  const head = new MiniElement('HEAD');
+  const scriptEl = new MiniElement('SCRIPT');
+  scriptEl.src = 'https://discord.com/assets/web.12345abc.js';
+  head.appendChild(scriptEl);
+  const body = new MiniElement('BODY');
+  documentElement.append(head, body);
+
+  const makeStorage = () => {
+    const m = new Map();
+    return {
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => m.set(k, String(v)),
+      removeItem: (k) => m.delete(k),
+    };
+  };
+
+  const winListeners = new Map();
+  const document = {
+    readyState: 'complete',
+    title: '@Duy Anh - Discord',
+    documentElement,
+    head,
+    body,
+    activeElement: null,
+    scripts: [scriptEl],
+    createElement: (tag) => new MiniElement(tag),
+    getElementById: (id) => idMap.get(id) || null,
+    querySelector: (sel) => documentElement.querySelector(sel),
+    querySelectorAll: (sel) => documentElement.querySelectorAll(sel),
+    addEventListener: () => {},
+  };
+
+  const sandbox = {
+    location: { href: 'https://discord.com/channels/@me', pathname: '/channels/@me', hash: '' },
+    history: { pushState: () => {} },
+    navigator: { hardwareConcurrency: 16 },
+    document,
+    localStorage: makeStorage(),
+    sessionStorage: makeStorage(),
+    crypto: webcrypto,
+    TextEncoder,
+    btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+    atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    PopStateEvent: class PopStateEvent { constructor(t) { this.type = t; } },
+    addEventListener: (t, fn) => {
+      if (!winListeners.has(t)) winListeners.set(t, []);
+      winListeners.get(t).push(fn);
+    },
+    removeEventListener: (t, fn) => {
+      if (!winListeners.has(t)) return;
+      winListeners.set(t, winListeners.get(t).filter((f) => f !== fn));
+    },
+    dispatchEvent: (ev) => {
+      const fns = winListeners.get(ev && ev.type) || [];
+      for (const fn of [...fns]) fn(ev);
+    },
+  };
+  const context = vm.createContext(sandbox);
+  sandbox.window = context;
+  sandbox.globalThis = context;
+  const vmError = vm.runInContext('Error', context);
+  return { window: sandbox, document, context, vmError };
+}
+
+function createDiscordHarness(opts = {}) {
+  const { window, document, context, vmError } = createMiniDom();
+
+  const questMap = new Map();
+  for (const q of opts.initialQuests || []) {
+    questMap.set(String(q.id), structuredClone(q));
+  }
+
+  const subs = new Map();
+  const dispatched = [];
+  let enroll429Remaining = opts.enroll429Count || 0;
+  let video429Remaining = opts.video429Count || 0;
+  let heartbeat502Remaining = opts.heartbeat502Count || 0;
+  let maxConcurrentRunningGamesSeen = 0;
+  let hbAdvanceCount = 0;
+
+  const FluxDispatcher = Object.create({ flushWaitQueue() {} });
+  FluxDispatcher.dispatch = function (ev) {
+    dispatched.push(ev);
+    if (ev && ev.type === 'RUNNING_GAMES_CHANGE' && Array.isArray(ev.games)) {
+      if (ev.games.length > maxConcurrentRunningGamesSeen) {
+        maxConcurrentRunningGamesSeen = ev.games.length;
+      }
+    }
+    const list = subs.get(ev && ev.type);
+    if (list) {
+      for (const fn of [...list]) fn(ev);
+    }
+    return Promise.resolve();
+  };
+  FluxDispatcher.subscribe = function (type, fn) {
+    if (!subs.has(type)) subs.set(type, new Set());
+    subs.get(type).add(fn);
+  };
+  FluxDispatcher.unsubscribe = function (type, fn) {
+    if (subs.has(type)) subs.get(type).delete(fn);
+  };
+
+  class ProtoRunningStore {
+    getRunningGames() { return []; }
+    getGameForPID(_pid) { return null; }
+    getVisibleRunningGames() { return []; }
+    getVisibleGame() { return null; }
+    getCurrentGameForAnalytics() { return null; }
+    getGameForName(_name) { return null; }
+  }
+  const RunningGameStore = new ProtoRunningStore();
+  const SecondaryRunningStore = new ProtoRunningStore();
+
+  const QuestsStore = Object.create({
+    getQuest(id) {
+      return questMap.get(String(id)) || null;
+    },
+  });
+  QuestsStore.quests = questMap;
+
+  const ApplicationStreamingStore = Object.create({
+    getStreamerActiveStreamMetadata() { return null; },
+  });
+
+  let observedCb = null;
+  const NativeUtils = {
+    getDiscordUtils() {
+      return { setGameCandidateOverrides() {} };
+    },
+    setObservedGamesCallback(_cfg, _flag, cb) {
+      observedCb = cb;
+    },
+    setGameCandidateOverrides() {},
+  };
+
+  const DetectableGameStore = {
+    games: [
+      {
+        id: 'app-game-1',
+        name: 'Valorant Test',
+        executables: [{ os: 'win32', name: 'shootergame/binaries/win64/valorant-win64-shipping.exe', isLauncher: false }],
+        aliases: [],
+        thirdPartySkus: [],
+      },
+      {
+        id: 'app-game-2',
+        name: 'Cyberpunk Test',
+        executables: [{ os: 'win32', name: 'bin/x64/cyberpunk2077.exe', isLauncher: false }],
+        aliases: [],
+        thirdPartySkus: [],
+      },
+      {
+        id: 'app-game-3',
+        name: 'Apex Test',
+        executables: [{ os: 'win32', name: 'r5apex.exe', isLauncher: false }],
+        aliases: [],
+        thirdPartySkus: [],
+      },
+    ],
+    getDetectableGame(id) {
+      return this.games.find((g) => g.id === String(id)) || null;
+    },
+    getGameByExecutable() { return null; },
+  };
+
+  const UserStore = {
+    getCurrentUser() { return { id: '888888888888888888' }; },
+    getUser() { return { id: '888888888888888888' }; },
+  };
+
+  const capturedStacks = [];
+  const heartbeatCalls = [];
+
+  const api = {
+    async get({ url }) {
+      if (url === '/users/@me/virtual-currency/balance') return { body: { balance: 11100 } };
+      if (url === '/quests/@me') return { body: { quests: [...questMap.values()] } };
+      if (url.startsWith('/applications/public')) {
+        return { body: [{ id: 'app-fallback', name: 'Fallback', executables: [{ os: 'win32', name: 'game.exe' }] }] };
+      }
+      return { body: {} };
+    },
+    async post({ url, body }) {
+      const st = vm.runInContext('new Error("analytics").stack', context);
+      capturedStacks.push(String(st || ''));
+
+      const enrollMatch = url.match(/^\/quests\/([^/]+)\/enroll$/);
+      if (enrollMatch) {
+        if (enroll429Remaining > 0) {
+          enroll429Remaining--;
+          const err = new Error('Too Many Requests');
+          err.status = 429;
+          err.body = { retry_after: 0.02 };
+          throw err;
+        }
+        const q = questMap.get(enrollMatch[1]);
+        const iso = new Date(Date.now() - (opts.backdateEnrollSec || 120) * 1000).toISOString();
+        if (q) {
+          q.userStatus = q.userStatus || { progress: {} };
+          q.userStatus.enrolledAt = iso;
+        }
+        return { body: { enrolled_at: iso } };
+      }
+
+      const vpMatch = url.match(/^\/quests\/([^/]+)\/video-progress$/);
+      if (vpMatch) {
+        if (video429Remaining > 0) {
+          video429Remaining--;
+          const err = new Error('Rate limited video');
+          err.status = 429;
+          err.body = { retry_after: 0.02 };
+          throw err;
+        }
+        const q = questMap.get(vpMatch[1]);
+        if (q) {
+          q.userStatus = q.userStatus || { progress: {} };
+          const tasks = (q.config.taskConfigV2 || q.config.taskConfig).tasks;
+          const tKey = Object.keys(tasks)[0];
+          const target = tasks[tKey].target;
+          const val = Math.min(target, Number(body.timestamp || 0));
+          q.userStatus.progress[tKey] = { value: val };
+          if (val >= target) q.userStatus.completedAt = new Date().toISOString();
+          return {
+            body: {
+              completed_at: q.userStatus.completedAt || null,
+              progress: q.userStatus.progress,
+            },
+          };
+        }
+      }
+
+      const hbMatch = url.match(/^\/quests\/([^/]+)\/heartbeat$/);
+      if (hbMatch) {
+        if (heartbeat502Remaining > 0) {
+          heartbeat502Remaining--;
+          const err = new Error('Bad Gateway');
+          err.status = 502;
+          throw err;
+        }
+        heartbeatCalls.push({ questId: hbMatch[1], body });
+        const q = questMap.get(hbMatch[1]);
+        if (q) {
+          q.userStatus = q.userStatus || { progress: {} };
+          const tasks = (q.config.taskConfigV2 || q.config.taskConfig).tasks;
+          const tKey = Object.keys(tasks)[0];
+          const target = tasks[tKey].target;
+          if (tKey === 'STREAM_ON_DESKTOP' && opts.streamStalls) {
+            q.userStatus.progress[tKey] = { value: 0 };
+          } else {
+            const prev = (q.userStatus.progress[tKey] && q.userStatus.progress[tKey].value) || 0;
+            hbAdvanceCount++;
+            const frozen = opts.hbStopAfter != null && hbAdvanceCount > opts.hbStopAfter;
+            const next = frozen || (body && body.terminal) ? prev : Math.min(target, prev + (opts.hbStepSec || 60));
+            q.userStatus.progress[tKey] = { value: next };
+            if (next >= target) q.userStatus.completedAt = new Date().toISOString();
+          }
+          return {
+            body: {
+              completed_at: q.userStatus.completedAt || null,
+              progress: q.userStatus.progress,
+            },
+          };
+        }
+      }
+      return { body: {} };
+    },
+    async put() { return { body: {} }; },
+    async patch() { return { body: {} }; },
+    async del() { return { body: {} }; },
+  };
+
+  const actions = {
+    fetchCurrentQuests: async function fetchCurrentQuests() {
+      const tag = 'QUESTS_FETCH_CURRENT_QUESTS_BEGIN';
+      void tag;
+      return api.get({ url: '/quests/@me' });
+    },
+    fetchQuestToDeliver: async function fetchQuestToDeliver() {
+      const tag = 'QUESTS_FETCH_QUEST_TO_DELIVER_BEGIN';
+      void tag;
+      return {};
+    },
+    enrollInQuest: async function enrollInQuest(questId) {
+      const tag = 'QUESTS_ENROLL_BEGIN';
+      void tag;
+      try {
+        const r = await api.post({ url: `/quests/${questId}/enroll`, body: {} });
+        return { userStatus: { enrolledAt: r.body.enrolled_at } };
+      } catch (e) {
+        if (opts.swallowEnrollError) return { type: 'unknown_error' };
+        throw e;
+      }
+    },
+    sendVideoProgress: async function sendVideoProgress(questId, timestamp) {
+      const tag = 'QUESTS_VIDEO_PROGRESS';
+      void tag;
+      return api.post({ url: `/quests/${questId}/video-progress`, body: { timestamp } });
+    },
+    sendHeartbeat: async function sendHeartbeat(payload) {
+      const tag1 = 'QUESTS_SEND_HEARTBEAT_SUCCESS';
+      const tag2 = 'QUESTS_HEARTBEAT';
+      void tag1;
+      void tag2;
+      const r = await api.post({
+        url: `/quests/${payload.questId}/heartbeat`,
+        body: {
+          application_id: payload.applicationId,
+          terminal: Boolean(payload.terminal),
+          executable_path: payload.executablePath,
+          executable_fingerprint: payload.executableFingerprint,
+        },
+      });
+      const q = questMap.get(String(payload.questId));
+      FluxDispatcher.dispatch({
+        type: 'QUESTS_SEND_HEARTBEAT_SUCCESS',
+        questId: payload.questId,
+        userStatus: q ? q.userStatus : null,
+      });
+      return r;
+    },
+  };
+
+  const wpCache = {
+    1: { exports: { default: FluxDispatcher } },
+    2: { exports: { default: RunningGameStore, secondary: SecondaryRunningStore } },
+    3: { exports: { default: QuestsStore } },
+    4: { exports: { default: ApplicationStreamingStore } },
+    5: { exports: { default: NativeUtils } },
+    6: { exports: { default: DetectableGameStore } },
+    7: { exports: { default: UserStore } },
+    8: { exports: { default: api } },
+    9: { exports: actions },
+    10: {
+      exports: {
+        default: new Proxy(
+          {},
+          {
+            get(_t, prop) {
+              if (prop === '__proto__') return Object.prototype;
+              return () => ({ locale: 'vi', ast: [] });
+            },
+            has() { return true; },
+          }
+        ),
+      },
+    },
+  };
+
+  const wpRequire = (id) => wpCache[id]?.exports;
+  wpRequire.c = wpCache;
+
+  window.webpackChunkdiscord_app = [];
+  window.webpackChunkdiscord_app.push = function (chunk) {
+    if (Array.isArray(chunk) && typeof chunk[2] === 'function') return chunk[2](wpRequire);
+    return Array.prototype.push.call(this, chunk);
+  };
+
+  window[Symbol.for('agy.ui.qhub.test_timings')] = {
+    enrollSpacingMs: 12,
+    videoIntervalMs: 20,
+    activityIntervalMs: 30,
+    gamePollMs: 25,
+    backupHeartbeatAfterMs: 55,
+    streamStallSkipMs: 130,
+    sweepDelayMs: 20,
+    retryBaseMs: 15,
+  };
+
+  return {
+    window,
+    document,
+    context,
+    vmError,
+    questMap,
+    RunningGameStore,
+    SecondaryRunningStore,
+    FluxDispatcher,
+    capturedStacks,
+    heartbeatCalls,
+    getMaxConcurrentGames: () => maxConcurrentRunningGamesSeen,
+    triggerNativeScan(games) {
+      if (observedCb) observedCb(games);
+    },
+  };
+}
+
+function makeQuest(id, taskKey, target, appId = `app-${id}`, extra = {}) {
+  return {
+    id,
+    config: {
+      expiresAt: new Date(Date.now() + 86400 * 1000).toISOString(),
+      application: { id: appId, name: `Game ${id}` },
+      messages: { questName: `Quest ${id}`, gameTitle: `Game ${id}` },
+      rewardsConfig: { rewards: [{ orbQuantity: 150, messages: { name: '150 Orbs' } }] },
+      taskConfigV2: {
+        tasks: {
+          [taskKey]: { type: taskKey, target },
+        },
+      },
+    },
+    userStatus: extra.enrolled
+      ? { enrolledAt: new Date(Date.now() - 120 * 1000).toISOString(), progress: {} }
+      : null,
+  };
+}
+
+test('runs 9 mixed quests continuously to completion despite 429 & 502 errors, preserving clean stack and clean store state', async (t) => {
+  const quests = [
+    makeQuest('v1', 'WATCH_VIDEO', 25),
+    makeQuest('v2', 'WATCH_VIDEO_ON_MOBILE', 18),
+    makeQuest('v3', 'WATCH_VIDEO', 20),
+    makeQuest('v4', 'WATCH_VIDEO', 15),
+    makeQuest('act1', 'PLAY_ACTIVITY', 120, 'app-act-1'),
+    makeQuest('stream1', 'STREAM_ON_DESKTOP', 120, 'app-stream-1'),
+    makeQuest('g1', 'PLAY_ON_DESKTOP', 120, 'app-game-1'),
+    makeQuest('g2', 'PLAY_ON_DESKTOP', 120, 'app-game-2'),
+    makeQuest('ach1', 'ACHIEVEMENT_IN_ACTIVITY', 3, 'app-ach-1'),
+  ];
+
+  const harness = createDiscordHarness({
+    initialQuests: quests,
+    enroll429Count: 2,
+    video429Count: 2,
+    heartbeat502Count: 1,
+    streamStalls: true,
+    swallowEnrollError: true,
+    hbStepSec: 60,
+  });
+
+  assert.equal(Object.prototype.hasOwnProperty.call(harness.vmError, 'prepareStackTrace'), false);
+
+  const code = fs.readFileSync(HELPER_PATH, 'utf8');
+  vm.runInContext(code, harness.context);
+
+  const guardSym = Symbol.for('agy.ui.qhub.v131');
+  const apiHandle = harness.document.documentElement[guardSym];
+  assert.ok(apiHandle, 'Expected v130 Symbol handle on documentElement');
+  t.after(() => apiHandle.dispose());
+
+  await apiHandle.runAll();
+
+  for (const id of ['v1', 'v2', 'v3', 'v4', 'act1', 'g1', 'g2']) {
+    const q = harness.questMap.get(id);
+    assert.ok(q?.userStatus?.completedAt, `Expected quest ${id} to complete continuously`);
+  }
+
+  const g1Hb = harness.heartbeatCalls.find((c) => c.questId === 'g1');
+  assert.ok(g1Hb, 'Expected active backup sendHeartbeat for g1');
+  assert.equal(g1Hb.body.executable_path, 'win64/valorant-win64-shipping.exe');
+  assert.equal(typeof g1Hb.body.executable_fingerprint, 'string');
+  assert.equal(g1Hb.body.executable_fingerprint.length, 196);
+
+  assert.ok(harness.capturedStacks.length > 0, 'Expected captured analytics stacks');
+  for (const st of harness.capturedStacks) {
+    assert.ok(st.includes('https://discord.com/assets/'), `Expected sanitized Discord asset frame, got: ${st}`);
+    assert.ok(!st.includes('evalmachine'), `Must never leak VM/injected frames: ${st}`);
+  }
+
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(harness.vmError, 'prepareStackTrace'),
+    false,
+    'Error.prepareStackTrace must be deleted cleanly when initially absent'
+  );
+  assert.equal(harness.RunningGameStore.getRunningGames().length, 0);
+  assert.equal(Object.prototype.hasOwnProperty.call(harness.SecondaryRunningStore, 'getRunningGames'), false);
+});
+
+test('manual clicking queues multiple game quests without cancelling active runs and preserves pre-existing Sentry prepareStackTrace', async (t) => {
+  const quests = [
+    makeQuest('g1', 'PLAY_ON_DESKTOP', 120, 'app-game-1'),
+    makeQuest('g2', 'PLAY_ON_DESKTOP', 120, 'app-game-2'),
+    makeQuest('g3', 'PLAY_ON_DESKTOP', 60, 'app-game-3'),
+  ];
+  const harness = createDiscordHarness({
+    initialQuests: quests,
+    hbStepSec: 60,
+  });
+
+  const sentryPrepare = (err) => `Sentry:${err.message}`;
+  harness.vmError.prepareStackTrace = sentryPrepare;
+
+  const code = fs.readFileSync(HELPER_PATH, 'utf8');
+  vm.runInContext(code, harness.context);
+
+  const apiHandle = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => apiHandle.dispose());
+
+  apiHandle.enqueueQuest('g1');
+  await new Promise((r) => setTimeout(r, 20));
+  apiHandle.enqueueQuest('g2');
+  apiHandle.enqueueQuest('g3');
+
+  harness.triggerNativeScan([]);
+
+  await apiHandle.waitForIdle(6000);
+
+  for (const id of ['g1', 'g2', 'g3']) {
+    const q = harness.questMap.get(id);
+    assert.ok(q?.userStatus?.completedAt, `Expected manually queued quest ${id} to complete without cancellation`);
+  }
+  assert.equal(harness.vmError.prepareStackTrace, sentryPrepare, 'Must preserve pre-existing Sentry prepareStackTrace');
+});
+
+test('supports 2x parallel desktop game spoofing and hot-upgrades cleanly over v122', async (t) => {
+  const quests = [
+    makeQuest('g1', 'PLAY_ON_DESKTOP', 120, 'app-game-1'),
+    makeQuest('g2', 'PLAY_ON_DESKTOP', 60, 'app-game-2'),
+  ];
+  const harness = createDiscordHarness({
+    initialQuests: quests,
+    hbStepSec: 60,
+  });
+
+  // Simulate legacy v122 symbol & dock
+  let v122Disposed = false;
+  harness.document.documentElement[Symbol.for('agy.ui.qhub.v122')] = {
+    dispose: () => { v122Disposed = true; },
+  };
+  harness.window.localStorage.setItem('agy_ui_qhub_game_conc_v1', '2');
+
+  const code = fs.readFileSync(HELPER_PATH, 'utf8');
+  vm.runInContext(code, harness.context);
+
+  assert.equal(v122Disposed, true, 'Expected legacy v122 dispose() called on upgrade');
+  assert.equal(harness.document.documentElement[Symbol.for('agy.ui.qhub.v122')], undefined);
+
+  const apiHandle = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => apiHandle.dispose());
+
+  await apiHandle.runAll();
+
+  assert.ok(harness.questMap.get('g1')?.userStatus?.completedAt);
+  assert.ok(harness.questMap.get('g2')?.userStatus?.completedAt);
+  assert.ok(harness.getMaxConcurrentGames() >= 2, `Expected 2 games spoofed concurrently in RunningGameStore, saw max=${harness.getMaxConcurrentGames()}`);
+  assert.equal(harness.RunningGameStore.getRunningGames().length, 0);
+});
+
+test('auto-resumes continuous multi-quest run after Discord reload and sweeps newly unlocked quests in pass 2', async (t) => {
+  const quests = [
+    makeQuest('v_first', 'WATCH_VIDEO', 10),
+    makeQuest('g_first', 'PLAY_ON_DESKTOP', 60, 'app-game-1'),
+  ];
+  const harness = createDiscordHarness({
+    initialQuests: quests,
+    hbStepSec: 60,
+  });
+
+  // Simulate mid-run renderer reload where sessionStorage kept continuous flag
+  harness.window.sessionStorage.setItem('agy_ui_qhub_continuous_v1', '1');
+
+  // Inject a newly unlocked quest right after g_first completes so Pass 2 sweeps it automatically
+  let chainedInjected = false;
+  const origGet = harness.window.webpackChunkdiscord_app.push([[Symbol()], {}, (r) => r])(8).default.get;
+  const apiMod = harness.window.webpackChunkdiscord_app.push([[Symbol()], {}, (r) => r])(8).default;
+  apiMod.get = async function (opts) {
+    if (
+      opts &&
+      opts.url === '/quests/@me' &&
+      !chainedInjected &&
+      harness.questMap.get('g_first')?.userStatus?.completedAt
+    ) {
+      chainedInjected = true;
+      harness.questMap.set('g_chained', makeQuest('g_chained', 'PLAY_ON_DESKTOP', 60, 'app-game-3'));
+    }
+    return origGet.call(this, opts);
+  };
+
+  const code = fs.readFileSync(HELPER_PATH, 'utf8');
+  vm.runInContext(code, harness.context);
+
+  const apiHandle = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => apiHandle.dispose());
+
+  // Wait briefly for boot() auto-resume to kick off, then wait until all passes idle
+  await new Promise((r) => setTimeout(r, 40));
+  await apiHandle.waitForIdle(6000);
+
+  assert.ok(harness.questMap.get('v_first')?.userStatus?.completedAt, 'Expected v_first auto-resumed');
+  assert.ok(harness.questMap.get('g_first')?.userStatus?.completedAt, 'Expected g_first auto-resumed');
+  assert.ok(harness.questMap.get('g_chained')?.userStatus?.completedAt, 'Expected newly unlocked g_chained swept in Pass 2');
+});
+
+
+test('sequential game quests never nest getGameForPID wrappers (restored to prototype on dispose)', async (t) => {
+  const harness = createDiscordHarness({
+    initialQuests: [makeQuest('g1', 'PLAY_ON_DESKTOP', 60, 'app-game-1'), makeQuest('g2', 'PLAY_ON_DESKTOP', 60, 'app-game-2'), makeQuest('g3', 'PLAY_ON_DESKTOP', 60, 'app-game-3')],
+    hbStepSec: 60,
+  });
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  await api.runAll();
+  api.dispose();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(Object.prototype.hasOwnProperty.call(harness.RunningGameStore, 'getGameForPID'), false, 'getGameForPID must not stay shadowed as own property');
+  assert.equal(Object.prototype.hasOwnProperty.call(harness.RunningGameStore, 'getRunningGames'), false);
+});
+
+test('mid-quest stall (progress advances once then freezes) is skipped instead of deadlocking the queue', async (t) => {
+  const harness = createDiscordHarness({
+    initialQuests: [makeQuest('s1', 'STREAM_ON_DESKTOP', 600, 'app-stream-1'), makeQuest('g1', 'PLAY_ON_DESKTOP', 60, 'app-game-1')],
+    hbStepSec: 60,
+    hbStopAfter: 1,
+  });
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+  const started = Date.now();
+  await api.runAll();
+  assert.ok(Date.now() - started < 8000, 'queue must not deadlock');
+  assert.ok(!harness.questMap.get('s1')?.userStatus?.completedAt);
+  assert.equal(harness.RunningGameStore.getRunningGames().length, 0);
+});
+
+test('stopAll cancels running quests, clears spoofs and leaves engine reusable', async (t) => {
+  const harness = createDiscordHarness({
+    initialQuests: [makeQuest('g1', 'PLAY_ON_DESKTOP', 600, 'app-game-1'), makeQuest('v1', 'WATCH_VIDEO', 300)],
+    hbStepSec: 10,
+  });
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+  const run = api.runAll();
+  await new Promise((r) => setTimeout(r, 120));
+  await api.stopAll();
+  await run;
+  assert.equal(harness.RunningGameStore.getRunningGames().length, 0);
+  await api.waitForIdle(2000);
+  assert.equal(api.enqueueQuest('v1'), true, 'engine must accept new work after stop');
+});
