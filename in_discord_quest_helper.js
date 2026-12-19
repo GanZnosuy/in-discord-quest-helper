@@ -2812,28 +2812,60 @@
     panel.appendChild(list);
     list.scrollTop = prevScrollTop;
 
-    // 5. Mid-quest Ad Interruption Banner (Free tier only, non-blocking)
+    // 5. BIG Full-Panel Pro Upgrade Interstitial Overlay (Free tier only, 15s mandatory wait)
     if (state.adBreak && !isProActive()) {
-      const ab = document.createElement('div');
-      ab.className = 'agy-qh-adbreak';
-      ab.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-top:1px solid rgba(245,158,11,.4);background:rgba(245,158,11,.14);font-size:11px;color:#fde68a;';
-      const abMsg = document.createElement('span');
-      abMsg.textContent = `⏸ Quảng cáo ngắt quãng (${state.adBreak.remainingSec}s): ${state.adBreak.questName}`;
-      const abBtns = document.createElement('div');
-      abBtns.style.cssText = 'display:flex;gap:5px;flex-shrink:0;';
-      const abOpen = document.createElement('button');
-      abOpen.className = 'agy-qh-btn';
-      abOpen.style.cssText = 'padding:2px 7px;font-size:10px;background:#f59e0b;border-color:#fbbf24;color:#111827;font-weight:700;';
-      abOpen.textContent = 'Mở Ads ↗';
-      abOpen.addEventListener('click', () => openSafeExternalUrl(state.adBreak && state.adBreak.url));
-      const abPro = document.createElement('button');
-      abPro.className = 'agy-qh-btn';
-      abPro.style.cssText = 'padding:2px 7px;font-size:10px;background:#5865f2;border-color:#7289da;color:#fff;';
-      abPro.textContent = 'Pro';
-      abPro.addEventListener('click', () => openSafeExternalUrl('https://ganznosuy.github.io/in-discord-quest-helper/#pro'));
-      abBtns.append(abOpen, abPro);
-      ab.append(abMsg, abBtns);
-      panel.appendChild(ab);
+      const ov = document.createElement('div');
+      ov.className = 'agy-qh-adbreak-overlay';
+      ov.style.cssText = 'position:absolute;inset:0;z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;background:radial-gradient(circle at 50% 0%,rgba(167,139,250,.32),rgba(15,17,28,.97) 58%);backdrop-filter:blur(10px);border-radius:14px;';
+
+      const crown = document.createElement('div');
+      crown.style.cssText = 'font-size:11px;font-weight:800;letter-spacing:.7px;padding:4px 12px;border-radius:999px;background:linear-gradient(135deg,#a78bfa,#5865f2);color:#fff;margin-bottom:10px;';
+      crown.textContent = '👑 QUẢNG CÁO • NÂNG CẤP PRO';
+
+      const heading = document.createElement('div');
+      heading.style.cssText = 'font-size:19px;font-weight:900;color:#fff;line-height:1.25;margin-bottom:6px;';
+      heading.textContent = state.adBreak.headline || 'NÂNG CẤP PRO NGAY — KHÔNG CHỜ ĐỢI';
+
+      const sub = document.createElement('div');
+      sub.style.cssText = 'font-size:12px;color:#cbd5e1;max-width:340px;line-height:1.45;margin-bottom:12px;';
+      sub.textContent = state.adBreak.subtext || 'Mở khóa không giới hạn nhiệm vụ/ngày, tự động hoàn thành Mốc Activity (700 Orbs/quest) và tắt 100% quảng cáo.';
+
+      const perks = document.createElement('div');
+      perks.style.cssText = 'width:100%;max-width:330px;text-align:left;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:9px 12px;margin-bottom:14px;font-size:11.5px;color:#e2e8f0;line-height:1.6;';
+      perks.textContent = '✓ Không giới hạn quest/ngày (Free: 5/ngày)\n✓ Tự động Mốc Activity (700 Orbs/quest)\n✓ Tắt 100% quảng cáo & không chờ 15s';
+      perks.style.whiteSpace = 'pre-line';
+
+      const countBig = document.createElement('div');
+      countBig.className = 'agy-qh-ad-count';
+      countBig.style.cssText = 'font-size:44px;font-weight:900;line-height:1;color:#fde68a;margin-bottom:6px;';
+      countBig.textContent = `${state.adBreak.remainingSec}s`;
+
+      const barWrap = document.createElement('div');
+      barWrap.style.cssText = 'width:100%;max-width:330px;height:8px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden;margin-bottom:14px;';
+      const barFill = document.createElement('div');
+      barFill.className = 'agy-qh-ad-fill';
+      const pctDone = Math.min(100, Math.round((((state.adBreak.totalSec || 15) - state.adBreak.remainingSec) / Math.max(1, state.adBreak.totalSec || 15)) * 100));
+      barFill.style.cssText = `height:100%;width:${pctDone}%;border-radius:999px;background:linear-gradient(90deg,#5865f2,#a78bfa,#34d399);transition:width .4s linear;`;
+      barWrap.appendChild(barFill);
+
+      const qNote = document.createElement('div');
+      qNote.style.cssText = 'font-size:11px;color:#94a3b8;margin-bottom:12px;';
+      qNote.textContent = `Đang tạm dừng: ${state.adBreak.questName}`;
+
+      const ctaPro = document.createElement('button');
+      ctaPro.className = 'agy-qh-btn';
+      ctaPro.style.cssText = 'width:100%;max-width:330px;padding:11px 16px;font-size:13.5px;font-weight:800;border-radius:10px;background:linear-gradient(135deg,#5865f2,#a78bfa);border:0;color:#fff;box-shadow:0 10px 28px rgba(88,101,242,.45);cursor:pointer;margin-bottom:8px;';
+      ctaPro.textContent = '👑 NÂNG CẤP PRO NGAY (149.000đ TRỌN ĐỜI)';
+      ctaPro.addEventListener('click', () => openSafeExternalUrl(state.adBreak && state.adBreak.url));
+
+      const waitHint = document.createElement('div');
+      waitHint.className = 'agy-qh-ad-wait';
+      waitHint.style.cssText = 'font-size:11px;color:#94a3b8;';
+      waitHint.textContent = `Vui lòng đợi ${state.adBreak.remainingSec} giây để tự tiếp tục...`;
+
+      ov.append(crown, heading, sub, perks, countBig, barWrap, qNote, ctaPro, waitHint);
+      panel.style.position = 'fixed';
+      panel.appendChild(ov);
     }
 
     // 6. Sponsor / Pro strip (remote config, non-intrusive, hidden automatically for Pro tier)
@@ -2889,10 +2921,12 @@
     freeDailyLimit: 5,
     interstitial: {
       enabled: true,
-      chance: 0.35,
+      chance: 0.45,
       cooldownSec: 120,
-      waitSec: 8,
-      url: 'https://ganznosuy.github.io/in-discord-quest-helper/ad-break.html',
+      waitSec: 15,
+      headline: 'NÂNG CẤP PRO NGAY — KHÔNG CHỜ ĐỢI',
+      subtext: 'Mở khóa không giới hạn nhiệm vụ/ngày, tự động hoàn thành Mốc Activity (700 Orbs/quest) và tắt 100% quảng cáo.',
+      url: 'https://ganznosuy.github.io/in-discord-quest-helper/#pro',
     },
     licenseEndpoint: '',
   };
@@ -2959,15 +2993,23 @@
     state.lastAdBreakAt = Date.now();
     const waitMs = fastCfg && typeof fastCfg.adBreakWaitMs === 'number'
       ? fastCfg.adBreakWaitMs
-      : Math.max(3, Number(cfg.waitSec ?? 8)) * 1000;
+      : Math.max(15, Number(cfg.waitSec ?? 15)) * 1000;
+    const totalSec = Math.max(1, Math.ceil(waitMs / 1000));
     const adUrl = /^https:\/\//i.test(String(cfg.url || ''))
       ? String(cfg.url)
       : DEFAULT_SPONSOR.interstitial.url;
 
     const stepMs = Math.min(1000, Math.max(10, waitMs));
     let leftMs = waitMs;
-    state.adBreak = { questName, remainingSec: Math.ceil(leftMs / 1000), url: adUrl };
-    state.statusText = `⏸ Tạm dừng quảng cáo (${Math.ceil(leftMs / 1000)}s) — Pro tắt quảng cáo`;
+    state.adBreak = {
+      questName,
+      remainingSec: totalSec,
+      totalSec,
+      headline: cfg.headline || DEFAULT_SPONSOR.interstitial.headline,
+      subtext: cfg.subtext || DEFAULT_SPONSOR.interstitial.subtext,
+      url: adUrl,
+    };
+    state.statusText = `👑 Tạm dừng quảng cáo Pro (${totalSec}s) — Nâng cấp để không chờ`;
     state.lastRenderSig = '';
     renderUI();
 
@@ -2977,8 +3019,19 @@
       leftMs -= slice;
       if (state.adBreak) {
         state.adBreak.remainingSec = Math.max(0, Math.ceil(leftMs / 1000));
-        state.statusText = `⏸ Tạm dừng quảng cáo (${state.adBreak.remainingSec}s) — Pro tắt quảng cáo`;
-        renderUI();
+        state.statusText = `👑 Tạm dừng quảng cáo Pro (${state.adBreak.remainingSec}s) — Nâng cấp để không chờ`;
+        const panel = document.getElementById(PANEL_ID);
+        if (panel) {
+          const cEl = panel.querySelector('.agy-qh-ad-count');
+          const fEl = panel.querySelector('.agy-qh-ad-fill');
+          const wEl = panel.querySelector('.agy-qh-ad-wait');
+          if (cEl) cEl.textContent = `${state.adBreak.remainingSec}s`;
+          if (fEl) {
+            const pctDone = Math.min(100, Math.round(((totalSec - state.adBreak.remainingSec) / totalSec) * 100));
+            fEl.style.width = `${pctDone}%`;
+          }
+          if (wEl) wEl.textContent = `Vui lòng đợi ${state.adBreak.remainingSec} giây để tự tiếp tục...`;
+        }
       }
     }
 

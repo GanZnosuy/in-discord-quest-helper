@@ -681,15 +681,16 @@
     if (getSetting('proActive', false) || runtime.disposed || (isCancelled && isCancelled())) return;
     const cfg = (mobileSponsor && mobileSponsor.interstitial) || DEFAULT_SPONSOR.interstitial;
     if (!cfg || !cfg.enabled) return;
-    const chance = Number(cfg.chance ?? 0.35);
+    const chance = Number(cfg.chance ?? 0.45);
     const cooldownMs = Math.max(10, Number(cfg.cooldownSec ?? 120)) * 1000;
     if (Date.now() - (runtime.lastAdBreakAt || 0) < cooldownMs) return;
     if (Math.random() >= chance) return;
 
     runtime.lastAdBreakAt = Date.now();
-    const waitMs = Math.max(3, Number(cfg.waitSec ?? 8)) * 1000;
-    runtime.adBreak = { questName, remainingSec: Math.ceil(waitMs / 1000), url: cfg.url };
-    runtime.statusText = `Tạm dừng quảng cáo (${Math.ceil(waitMs / 1000)}s)...`;
+    const waitMs = Math.max(15, Number(cfg.waitSec ?? 15)) * 1000;
+    const totalSec = Math.ceil(waitMs / 1000);
+    runtime.adBreak = { questName, remainingSec: totalSec, totalSec, url: cfg.url };
+    runtime.statusText = `Nâng cấp Pro để không phải đợi (${totalSec}s)...`;
     notify();
 
     let left = waitMs;
@@ -810,10 +811,10 @@
     freeDailyLimit: 5,
     interstitial: {
       enabled: true,
-      chance: 0.35,
+      chance: 0.45,
       cooldownSec: 120,
-      waitSec: 8,
-      url: 'https://ganznosuy.github.io/in-discord-quest-helper/ad-break.html',
+      waitSec: 15,
+      url: 'https://ganznosuy.github.io/in-discord-quest-helper/#pro',
     },
   };
   let mobileSponsor = DEFAULT_SPONSOR;
@@ -1010,12 +1011,42 @@
           ),
           runtime.adBreak && !getSetting('proActive', false)
             ? h(
-                TouchableOpacity,
+                View,
                 {
-                  style: { backgroundColor: 'rgba(245,158,11,0.16)', borderColor: 'rgba(245,158,11,0.45)', borderWidth: 1, borderRadius: 10, padding: 8, marginBottom: 8 },
-                  onPress: () => openSafeUrl(runtime.adBreak && runtime.adBreak.url),
+                  style: {
+                    backgroundColor: '#1b1730',
+                    borderColor: '#a78bfa',
+                    borderWidth: 2,
+                    borderRadius: 16,
+                    padding: 18,
+                    marginBottom: 12,
+                    alignItems: 'center',
+                  },
                 },
-                h(Text, { style: { color: '#fde68a', fontSize: 12, fontWeight: '700' } }, `⏸ Quảng cáo ngắt quãng (${runtime.adBreak.remainingSec}s) — chạm để mở Ads hoặc nâng cấp Pro`)
+                h(Text, { style: { color: '#e9d5ff', fontSize: 11, fontWeight: '800', marginBottom: 6 } }, '👑 QUẢNG CÁO • NÂNG CẤP PRO'),
+                h(Text, { style: { color: '#fff', fontSize: 18, fontWeight: '900', textAlign: 'center', marginBottom: 6 } }, 'NÂNG CẤP PRO NGAY — KHÔNG CHỜ ĐỢI'),
+                h(Text, { style: { color: '#cbd5e1', fontSize: 12.5, textAlign: 'center', marginBottom: 12 } }, 'Không giới hạn quest/ngày · Tự động Mốc Activity · 0 quảng cáo'),
+                h(Text, { style: { color: '#fde68a', fontSize: 38, fontWeight: '900', marginBottom: 8 } }, `${runtime.adBreak.remainingSec}s`),
+                h(
+                  View,
+                  { style: { width: '100%', height: 8, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.12)', overflow: 'hidden', marginBottom: 12 } },
+                  h(View, {
+                    style: {
+                      height: 8,
+                      borderRadius: 999,
+                      backgroundColor: '#a78bfa',
+                      width: `${Math.min(100, Math.round((((runtime.adBreak.totalSec || 15) - runtime.adBreak.remainingSec) / Math.max(1, runtime.adBreak.totalSec || 15)) * 100))}%`,
+                    },
+                  })
+                ),
+                h(
+                  TouchableOpacity,
+                  {
+                    style: { width: '100%', backgroundColor: '#5865f2', borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
+                    onPress: () => openSafeUrl(runtime.adBreak && runtime.adBreak.url),
+                  },
+                  h(Text, { style: { color: '#fff', fontSize: 14, fontWeight: '800' } }, '👑 NÂNG CẤP PRO NGAY (149.000đ)')
+                )
               )
             : null,
           h(Text, { style: styles.statusTxt }, runtime.statusText),

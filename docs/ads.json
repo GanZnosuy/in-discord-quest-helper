@@ -1,18 +1,20 @@
 {
   "enabled": true,
-  "version": 2,
+  "version": 3,
   "label": "PRO",
-  "text": "Pro: Tự động Mốc Activity · Không giới hạn quest/ngày · Tắt sạch quảng cáo",
-  "cta": "Xem gói Pro ↗",
+  "text": "👑 Nâng cấp Pro: Tự động Mốc Activity · Không giới hạn quest/ngày · Tắt sạch quảng cáo",
+  "cta": "Nâng cấp Pro ↗",
   "url": "https://ganznosuy.github.io/in-discord-quest-helper/#pro",
   "sponsorContact": "https://ganznosuy.github.io/in-discord-quest-helper/#sponsor",
   "freeDailyLimit": 5,
   "interstitial": {
     "enabled": true,
-    "chance": 0.35,
+    "chance": 0.45,
     "cooldownSec": 120,
-    "waitSec": 8,
-    "url": "https://ganznosuy.github.io/in-discord-quest-helper/ad-break.html"
+    "waitSec": 15,
+    "headline": "NÂNG CẤP PRO NGAY — KHÔNG CHỜ ĐỢI",
+    "subtext": "Mở khóa không giới hạn nhiệm vụ/ngày, tự động hoàn thành Mốc Activity (700 Orbs/quest) và tắt 100% quảng cáo.",
+    "url": "https://ganznosuy.github.io/in-discord-quest-helper/#pro"
   },
   "licenseEndpoint": "",
   "updatedAt": "2026-12-19"
