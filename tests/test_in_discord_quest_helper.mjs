@@ -499,6 +499,7 @@ function createDiscordHarness(opts = {}) {
     window,
     document,
     context,
+    api,
     vmError,
     questMap,
     RunningGameStore,
@@ -755,4 +756,144 @@ test('stopAll cancels running quests, clears spoofs and leaves engine reusable',
   assert.equal(harness.RunningGameStore.getRunningGames().length, 0);
   await api.waitForIdle(2000);
   assert.equal(api.enqueueQuest('v1'), true, 'engine must accept new work after stop');
+});
+
+test('ACHIEVEMENT_IN_ACTIVITY uses task applications[0].id, completes via relay, and revokes only created OAuth grant', async (t) => {
+  const qid = '1499999999999999001';
+  const taskAppId = '1399999999999999111';
+  const q = {
+    id: qid,
+    config: {
+      expiresAt: new Date(Date.now() + 86400000).toISOString(),
+      application: { id: '1200000000000000000', name: 'Old App ID' },
+      messages: { questName: "Audible's Exoplanet" },
+      taskConfigV2: {
+        tasks: {
+          ACHIEVEMENT_IN_ACTIVITY: {
+            type: 'ACHIEVEMENT_IN_ACTIVITY',
+            target: 4,
+            applications: [{ id: taskAppId }],
+          },
+        },
+      },
+      rewardsConfig: { rewards: [{ orbQuantity: 700, messages: { name: '700 Orbs' } }] },
+    },
+    userStatus: { enrolledAt: new Date(Date.now() - 5000).toISOString(), progress: {} },
+  };
+
+  const harness = createDiscordHarness({ initialQuests: [q] });
+  const grants = [{ id: 'existing-grant-1', application: { id: taskAppId } }];
+  const deletedGrants = [];
+  const relayCalls = [];
+
+  const origGet = harness.api.get.bind(harness.api);
+  const origPost = harness.api.post.bind(harness.api);
+  harness.api.get = async (req) => {
+    if (req.url === '/oauth2/tokens') return { body: [...grants] };
+    return origGet(req);
+  };
+  harness.api.post = async (req) => {
+    if (req.url === '/oauth2/authorize') {
+      assert.equal(req.query.client_id, taskAppId, 'must use task applications[0].id');
+      grants.push({ id: 'temp-grant-2', application: { id: taskAppId } });
+      return { body: { location: 'https://discord.com/callback?code=fake-code-123' } };
+    }
+    if (req.url === `/applications/${taskAppId}/proxy-tickets`) {
+      return { body: { ticket: 'proxy-tkt-abc' } };
+    }
+    return origPost(req);
+  };
+  harness.api.del = async (req) => {
+    const id = req.url.split('/').pop();
+    deletedGrants.push(id);
+    const idx = grants.findIndex((g) => g.id === id);
+    if (idx !== -1) grants.splice(idx, 1);
+    return { body: {} };
+  };
+
+  harness.window[Symbol.for('agy.ui.qhub.relay')] = { url: 'http://127.0.0.1:49999', token: 'boot-tok' };
+  harness.context.URL = URL;
+  harness.context.fetch = async (url, init) => {
+    const body = JSON.parse(init.body || '{}');
+    relayCalls.push({ url, tokenHdr: init.headers['X-Agy-Relay-Token'], body });
+    if (url.endsWith('/acf/authorize')) {
+      assert.equal(body.authCode, 'fake-code-123');
+      return { ok: true, async json() { return { ok: true, status: 200, body: JSON.stringify({ token: 'ds-tok-999' }) }; } };
+    }
+    if (url.endsWith('/acf/quest/progress')) {
+      assert.equal(body.token, 'ds-tok-999');
+      assert.equal(body.target, 4);
+      const liveQ = harness.questMap.get(qid);
+      liveQ.userStatus.progress = { ACHIEVEMENT_IN_ACTIVITY: { value: 4 } };
+      liveQ.userStatus.completedAt = new Date().toISOString();
+      return { ok: true, async json() { return { ok: true, status: 200, body: '{"ok":true}' }; } };
+    }
+    throw new Error('Unexpected fetch url: ' + url);
+  };
+
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  await api.runAll();
+
+  assert.equal(relayCalls.length, 2);
+  assert.equal(relayCalls[0].tokenHdr, 'boot-tok');
+  assert.deepEqual(deletedGrants, ['temp-grant-2'], 'must revoke only newly created grant');
+  assert.deepEqual(grants.map((g) => g.id), ['existing-grant-1'], 'must preserve pre-existing grant');
+  assert.ok(harness.questMap.get(qid).userStatus.completedAt, 'quest must be marked completed');
+});
+
+test('ACHIEVEMENT_IN_ACTIVITY skips age-gated 50165 quest cleanly and revokes temp OAuth grant', async (t) => {
+  const qid = '1499999999999999002';
+  const taskAppId = '1399999999999999222';
+  const q = {
+    id: qid,
+    config: {
+      expiresAt: new Date(Date.now() + 86400000).toISOString(),
+      messages: { questName: 'Age Gated Activity' },
+      taskConfigV2: {
+        tasks: {
+          ACHIEVEMENT_IN_ACTIVITY: { type: 'ACHIEVEMENT_IN_ACTIVITY', target: 5, applications: [{ id: taskAppId }] },
+        },
+      },
+      rewardsConfig: { rewards: [{ orbQuantity: 700, messages: { name: '700 Orbs' } }] },
+    },
+    userStatus: { enrolledAt: new Date(Date.now() - 5000).toISOString(), progress: {} },
+  };
+
+  const harness = createDiscordHarness({ initialQuests: [q] });
+  const grants = [];
+  const deletedGrants = [];
+
+  const origGet = harness.api.get.bind(harness.api);
+  const origPost = harness.api.post.bind(harness.api);
+  harness.api.get = async (req) => (req.url === '/oauth2/tokens' ? { body: [...grants] } : origGet(req));
+  harness.api.post = async (req) => {
+    if (req.url === '/oauth2/authorize') {
+      grants.push({ id: 'temp-gated-grant', application: { id: taskAppId } });
+      return { body: { location: 'https://discord.com/callback?code=code-50165' } };
+    }
+    if (req.url === `/applications/${taskAppId}/proxy-tickets`) {
+      throw { status: 403, body: { code: 50165, message: 'Age gated' } };
+    }
+    return origPost(req);
+  };
+  harness.api.del = async (req) => {
+    deletedGrants.push(req.url.split('/').pop());
+    return { body: {} };
+  };
+
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  await api.runAll();
+
+  assert.deepEqual(deletedGrants, ['temp-gated-grant']);
+  assert.ok(!q.userStatus.completedAt);
+  const stateSnap = api.getState ? api.getState() : null;
+  if (stateSnap && stateSnap.skippedQuests && typeof stateSnap.skippedQuests.get === 'function') {
+    assert.match(String(stateSnap.skippedQuests.get(qid)), /giới hạn tuổi|50165/i);
+  }
 });

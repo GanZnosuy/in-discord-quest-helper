@@ -33,6 +33,8 @@ Không cần mở app rời · Không cần paste code vào DevTools Console · 
 | `PLAY_ACTIVITY` | Hỗ trợ | Hỗ trợ |
 | `PLAY_ON_DESKTOP` | Hỗ trợ đầy đủ (giả lập game native, 1x/2x song song) | Thử HTTP heartbeat fallback |
 | `STREAM_ON_DESKTOP` | Hỗ trợ đầy đủ | Thử HTTP heartbeat fallback (bỏ qua nếu cần Desktop) |
+| `ACHIEVEMENT_IN_ACTIVITY` (`Mốc Activity`) | Hỗ trợ qua công tắc **Mốc Activity** (OAuth2 tạm + relay cục bộ `127.0.0.1` → `discordsays.com` + tự thu hồi quyền) | Chưa hỗ trợ (cần Electron main-process relay) |
+| `PLAY_ON_XBOX` | Không hỗ trợ (cần thiết bị/presence Xbox thật) | Không hỗ trợ |
 | Tự canh 24/7 | Có | Có (tự quét mỗi 15 phút) |
 | Số dư Orbs | Có | Có |
 | Hot-reload khi sửa code | Có (tự nạp lại `in_discord_quest_helper.js`) | Bật/tắt hoặc cập nhật plugin |

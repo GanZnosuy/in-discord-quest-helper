@@ -51,6 +51,8 @@
   const AUTOPILOT_KEY = 'agy_ui_qhub_autopilot_v1';
   const CONTINUOUS_KEY = 'agy_ui_qhub_continuous_v1';
   const GAME_CONC_KEY = 'agy_ui_qhub_game_conc_v1';
+  const ACH_BYPASS_KEY = 'agy_ui_qhub_ach_bypass_v1';
+  const RELAY_SYM = Symbol.for('agy.ui.qhub.relay');
 
   const AUTO_SUPPORTED_TASKS = [
     'WATCH_VIDEO',
@@ -58,8 +60,9 @@
     'PLAY_ON_DESKTOP',
     'PLAY_ACTIVITY',
     'STREAM_ON_DESKTOP',
+    'ACHIEVEMENT_IN_ACTIVITY',
   ];
-  const ALL_KNOWN_TASKS = [...AUTO_SUPPORTED_TASKS, 'ACHIEVEMENT_IN_ACTIVITY', 'ACHIEVEMENT_IN_GAME'];
+  const ALL_KNOWN_TASKS = [...AUTO_SUPPORTED_TASKS, 'ACHIEVEMENT_IN_GAME'];
 
   const state = {
     disposed: false,
@@ -75,6 +78,7 @@
     statusText: 'Sẵn sàng',
     autoPilot: false,
     autoPilotTimer: null,
+    achievementBypass: true,
     gameConcurrency: 1,
     continuousMode: false,
     queueAbort: false,
@@ -112,6 +116,8 @@
 
   try {
     state.autoPilot = localStorage.getItem(AUTOPILOT_KEY) === '1';
+    const savedAch = localStorage.getItem(ACH_BYPASS_KEY);
+    if (savedAch !== null) state.achievementBypass = savedAch === '1';
     const savedConc = Number(localStorage.getItem(GAME_CONC_KEY) || '1');
     if (savedConc === 1 || savedConc === 2) state.gameConcurrency = savedConc;
     state.continuousMode = sessionStorage.getItem(CONTINUOUS_KEY) === '1';
@@ -725,8 +731,8 @@
     const questName = msgs.questName || msgs.quest_name || 'Discord Quest';
     const gameTitle = msgs.gameTitle || msgs.game_title || (cfg.application && cfg.application.name) || questName;
     const appId =
-      (cfg.application && cfg.application.id) ||
       (chosenTask && chosenTask.applications && chosenTask.applications[0] && chosenTask.applications[0].id) ||
+      (cfg.application && cfg.application.id) ||
       idStr;
 
     let rewardLabel = 'Phần thưởng Quest';
@@ -740,7 +746,7 @@
       rewardLabel = rMsgs.name || rMsgs.nameWithArticle || rMsgs.name_with_article || (orbQty ? `${orbQty} Orbs` : rewardLabel);
     }
 
-    const supported = AUTO_SUPPORTED_TASKS.includes(taskKey);
+    const supported = AUTO_SUPPORTED_TASKS.includes(taskKey) && (taskKey !== 'ACHIEVEMENT_IN_ACTIVITY' || state.achievementBypass);
     const queueInfo = getQueuePositionInfo(idStr);
     const skipReason = state.skippedQuests.get(idStr) || '';
 
@@ -1817,6 +1823,243 @@
     }
   }
 
+  // ==================== ACHIEVEMENT_IN_ACTIVITY (OAUTH2 + DISCORDSAYS ACF) ====================
+  function getDiscordSaysRelay() {
+    try {
+      const r = typeof window === 'object' && window && window[RELAY_SYM];
+      if (r && r.url && r.token) return r;
+    } catch (_) {}
+    return null;
+  }
+
+  async function callDiscordSaysEndpoint(endpointPath, payload) {
+    const relay = getDiscordSaysRelay();
+    if (relay) {
+      const r = await fetch(`${relay.url}${endpointPath}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Agy-Relay-Token': relay.token,
+        },
+        body: JSON.stringify(payload),
+      });
+      return await r.json();
+    }
+    // Browser-web fallback (no Electron CSP block); Desktop Electron requires loopback relay.
+    const { appId, questId, referrer } = payload;
+    const url = `https://${appId}.discordsays.com/.proxy${endpointPath}`;
+    const headers =
+      endpointPath === '/acf/authorize'
+        ? { 'Content-Type': 'application/json', 'X-Auth-Token': '', 'X-Discord-Quest-ID': questId, Referer: referrer }
+        : { 'Content-Type': 'application/json', 'X-Auth-Token': payload.token, 'X-Discord-Quest-ID': questId, Referer: referrer };
+    const body =
+      endpointPath === '/acf/authorize'
+        ? JSON.stringify({ code: payload.authCode })
+        : JSON.stringify({ progress: payload.target, quest_id: questId });
+    const res = await fetch(url, { method: 'POST', headers, body });
+    return { ok: res.ok, status: res.status, body: await res.text() };
+  }
+
+  function parseDiscordSaysError(stage, resp) {
+    let body = resp && resp.body;
+    if (typeof body === 'string') {
+      try { body = JSON.parse(body); } catch (_) {}
+    }
+    const msg =
+      (body && typeof body === 'object' && (body.message || body.error)) ||
+      (typeof body === 'string' && body.trim().slice(0, 180)) ||
+      `${stage} HTTP ${(resp && resp.status) || 0}`;
+    return new Error(String(msg));
+  }
+
+  function readCurrentAccountId(mods) {
+    try {
+      const u = mods && mods.UserStore && typeof mods.UserStore.getCurrentUser === 'function' ? mods.UserStore.getCurrentUser() : null;
+      return u && typeof u.id === 'string' ? u.id : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function apiDeleteOAuthToken(api, tokenId) {
+    if (typeof api.del === 'function') {
+      return api.del({ url: `/oauth2/tokens/${tokenId}` });
+    }
+    if (typeof api.delete === 'function') {
+      return api.delete({ url: `/oauth2/tokens/${tokenId}` });
+    }
+    throw new Error('Không tìm thấy api.del để thu hồi OAuth grant');
+  }
+
+  async function executeAchievementInActivityQuest(questId) {
+    const mods = discoverModules();
+    if (!mods || state.activeTasks.has(questId)) return;
+    const quest = parseQuest(mods.QuestsStore.getQuest(questId));
+    if (!quest || quest.completed || quest.expired) return;
+
+    if (!state.achievementBypass) {
+      state.skippedQuests.set(quest.id, 'Đang tắt tự động Mốc Activity (OAuth)');
+      return;
+    }
+
+    const appId = String(quest.appId || '');
+    if (!/^\d+$/.test(appId)) {
+      state.skippedQuests.set(quest.id, 'Thiếu application ID hợp lệ cho Activity');
+      return;
+    }
+
+    const accountId = readCurrentAccountId(mods);
+    if (!accountId) {
+      state.skippedQuests.set(quest.id, 'Chưa xác định được tài khoản Discord hiện tại');
+      return;
+    }
+
+    let cancelled = false;
+    const isCancelled = () => cancelled || state.disposed || state.queueAbort;
+    const taskRecord = {
+      token: Symbol(quest.id),
+      type: 'achievement',
+      progress: quest.progress || 0,
+      target: quest.target,
+      lastAdvanceAt: Date.now(),
+      cancel: () => { cancelled = true; },
+    };
+    state.activeTasks.set(quest.id, taskRecord);
+    renderUI();
+
+    let preGrantIds = null;
+    let authorizationStarted = false;
+    try {
+      await ensureEnrolled(quest, isCancelled);
+      if (isCancelled()) return;
+
+      // 1. Snapshot existing OAuth grants so cleanup revokes ONLY what we create
+      state.statusText = `🔐 Kiểm tra quyền OAuth: ${quest.questName}...`;
+      renderUI();
+      if (readCurrentAccountId(mods) !== accountId) throw new Error('Tài khoản Discord đã đổi trước khi snapshot OAuth');
+      const before = await callWithRetry('oauth2/tokens', () => mods.api.get({ url: '/oauth2/tokens' }), { isCancelled, maxRetries: 3 });
+      if (readCurrentAccountId(mods) !== accountId) throw new Error('Tài khoản Discord đã đổi sau khi snapshot OAuth');
+      preGrantIds = new Set(
+        ((before && before.body) || [])
+          .filter((tk) => tk && tk.application && String(tk.application.id) === appId)
+          .map((tk) => String(tk.id))
+      );
+
+      // 2. Authorize Activity app (OAuth2 code flow)
+      state.statusText = `🕹️ Cấp quyền tạm Activity: ${quest.questName}...`;
+      renderUI();
+      if (readCurrentAccountId(mods) !== accountId) throw new Error('Tài khoản Discord đã đổi trước khi authorize');
+      authorizationStarted = true;
+      const authRes = await mods.api.post({
+        url: '/oauth2/authorize',
+        query: {
+          response_type: 'code',
+          client_id: appId,
+          scope: 'identify applications.commands applications.entitlements',
+        },
+        body: {
+          permissions: '0',
+          authorize: true,
+          integration_type: 1,
+          location_context: { guild_id: '10000', channel_id: '10000', channel_type: 10000 },
+        },
+      });
+      if (isCancelled()) return;
+      const loc = authRes && authRes.body && authRes.body.location;
+      if (!loc) throw new Error('Không nhận được location từ /oauth2/authorize');
+      const authCode = new URL(loc).searchParams.get('code');
+      if (!authCode) throw new Error('Không có auth code trong phản hồi OAuth');
+
+      // 3. Mint proxy ticket
+      const ticketRes = await mods.api.post({ url: `/applications/${appId}/proxy-tickets`, body: {} });
+      if (isCancelled()) return;
+      const proxyTicket = ticketRes && ticketRes.body && ticketRes.body.ticket;
+      if (!proxyTicket) throw new Error('Không lấy được proxy-ticket');
+
+      const referrer = `https://${appId}.discordsays.com/?instance_id=example-cl-instance&platform=desktop&discord_proxy_ticket=${encodeURIComponent(proxyTicket)}`;
+
+      // 4. Exchange authCode at Activity Cloud Framework (/.proxy/acf/authorize)
+      state.statusText = `⚡ Gửi mốc Activity: ${quest.questName}...`;
+      renderUI();
+      const dsAuthRes = await callDiscordSaysEndpoint('/acf/authorize', {
+        appId,
+        questId: quest.id,
+        authCode,
+        referrer,
+      });
+      if (!dsAuthRes || !dsAuthRes.ok) {
+        throw parseDiscordSaysError('discordsays authorize', dsAuthRes);
+      }
+      let dsToken = '';
+      try {
+        dsToken = (JSON.parse(dsAuthRes.body) || {}).token || '';
+      } catch (_) {
+        throw new Error('Activity trả về phản hồi không phải JSON');
+      }
+      if (!dsToken) throw new Error('Thiếu X-Auth-Token từ discordsays');
+
+      // 5. Submit quest progress milestone (/.proxy/acf/quest/progress)
+      const progRes = await callDiscordSaysEndpoint('/acf/quest/progress', {
+        appId,
+        questId: quest.id,
+        token: dsToken,
+        target: quest.target,
+        referrer,
+      });
+      if (!progRes || !progRes.ok) {
+        throw parseDiscordSaysError('discordsays progress', progRes);
+      }
+
+      taskRecord.progress = quest.target;
+      taskRecord.lastAdvanceAt = Date.now();
+      const rawQuest = mods.QuestsStore.getQuest(quest.id);
+      if (rawQuest) {
+        const curUs = rawQuest.userStatus || rawQuest.user_status || {};
+        safePatchQuestUserStatus(rawQuest, {
+          completedAt: curUs.completedAt || curUs.completed_at || new Date().toISOString(),
+          progress: {
+            ...(curUs.progress || {}),
+            [quest.taskKey]: { value: quest.target },
+          },
+        });
+      }
+      await refreshAllData(true);
+      state.statusText = `✅ Hoàn thành Mốc Activity: ${quest.questName}`;
+    } catch (err) {
+      if (!isCancelled()) {
+        const code = err && ((err.body && err.body.code) || err.code);
+        const msg =
+          code === 50165
+            ? 'Activity bị giới hạn tuổi hoặc đã gỡ'
+            : String((err && err.message) || err || 'Lỗi Mốc Activity').includes('Failed to fetch')
+              ? 'Cần khởi động lại Discord để bật relay Mốc Activity'
+              : String((err && err.message) || err);
+        state.skippedQuests.set(quest.id, msg);
+        state.statusText = `⏭️ Bỏ qua ${quest.questName}: ${msg}`;
+      }
+    } finally {
+      // 6. Guaranteed compensating OAuth grant cleanup (account-scoped)
+      if (preGrantIds && authorizationStarted && readCurrentAccountId(mods) === accountId) {
+        try {
+          const after = await mods.api.get({ url: '/oauth2/tokens' });
+          if (readCurrentAccountId(mods) === accountId) {
+            const created = ((after && after.body) || []).filter(
+              (tk) => tk && tk.application && String(tk.application.id) === appId && !preGrantIds.has(String(tk.id))
+            );
+            for (const tk of created) {
+              if (readCurrentAccountId(mods) !== accountId) break;
+              await apiDeleteOAuthToken(mods.api, String(tk.id)).catch(() => {});
+            }
+          }
+        } catch (_) {}
+      }
+      if (state.activeTasks.get(quest.id) === taskRecord) {
+        state.activeTasks.delete(quest.id);
+      }
+      syncQuestsFromStore();
+    }
+  }
+
   function pumpActivityLane() {
     while (!state.disposed && !state.queueAbort && state.activityWorkers < TIMINGS.maxActivityConcurrency && state.activityQueue.length > 0) {
       const qid = state.activityQueue.shift();
@@ -1825,7 +2068,14 @@
       syncQuestsFromStore();
       (async () => {
         try {
-          await executePlayActivityQuest(qid);
+          const mods = discoverModules();
+          const raw = mods && mods.QuestsStore ? mods.QuestsStore.getQuest(qid) : null;
+          const pq = raw ? parseQuest(raw) : state.quests.find((x) => x.id === qid);
+          if (pq && pq.taskKey === 'ACHIEVEMENT_IN_ACTIVITY') {
+            await executeAchievementInActivityQuest(qid);
+          } else {
+            await executePlayActivityQuest(qid);
+          }
         } catch (err) {
           state.statusText = `⚠️ Activity lỗi nhẹ (${qid}): ${String(err && err.message ? err.message : err)}`;
         } finally {
@@ -1879,7 +2129,7 @@
     if (pq.taskKey === 'WATCH_VIDEO' || pq.taskKey === 'WATCH_VIDEO_ON_MOBILE') {
       state.videoQueue.push(id);
       pumpVideoLane();
-    } else if (pq.taskKey === 'PLAY_ACTIVITY') {
+    } else if (pq.taskKey === 'PLAY_ACTIVITY' || pq.taskKey === 'ACHIEVEMENT_IN_ACTIVITY') {
       state.activityQueue.push(id);
       pumpActivityLane();
     } else {
@@ -2323,6 +2573,23 @@
       btnStop.addEventListener('click', () => stopAllActive());
       bar.appendChild(btnStop);
     }
+
+    const achLbl = document.createElement('label');
+    achLbl.title = 'Tự động hoàn thành ACHIEVEMENT_IN_ACTIVITY qua OAuth2 tạm + discordsays ACF (tự thu hồi quyền ngay sau khi xong)';
+    achLbl.style.cssText = 'display:flex;align-items:center;gap:4px;font-size:11px;color:#cbd5e1;cursor:pointer;';
+    const achChk = document.createElement('input');
+    achChk.type = 'checkbox';
+    achChk.checked = state.achievementBypass;
+    achChk.addEventListener('change', () => {
+      state.achievementBypass = achChk.checked;
+      try { localStorage.setItem(ACH_BYPASS_KEY, state.achievementBypass ? '1' : '0'); } catch (_) {}
+      state.lastRenderSig = '';
+      syncQuestsFromStore();
+    });
+    const achTxt = document.createElement('span');
+    achTxt.textContent = 'Mốc Activity';
+    achLbl.append(achChk, achTxt);
+    bar.appendChild(achLbl);
 
     const autoLbl = document.createElement('label');
     autoLbl.style.cssText = 'margin-left:auto;display:flex;align-items:center;gap:5px;font-size:11px;color:#cbd5e1;cursor:pointer;';
