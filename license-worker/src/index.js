@@ -1,0 +1,413 @@
+/**
+ * Cloudflare Worker — Automatic VietQR + SePay Payment & Ed25519 HWID License Server
+ * Zero external dependencies. Matches `tools/sign-license.mjs` and `discord_core_hook.js` byte-for-byte.
+ *
+ * Endpoints:
+ *   POST /order/create         Create PENDING order, return dynamic VietQR image URL
+ *   GET  /order/status?code=   Poll order status; reveals licenseKey ONLY once PAID
+ *   POST /webhook/sepay        Verify SePay webhook, match amount & orderCode, sign Ed25519 key
+ *   POST /admin/issue          Protected manual key issuer (gift / replacement HWID)
+ */
+
+const HWID_RE = /^IDQH-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/;
+const ORDER_CODE_RE = /^IDQH[0-9]{6}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const PLANS = {
+  PRO_30D: { amount: 29000, days: 30, label: 'Pro 30 ngày' },
+  PRO_90D: { amount: 69000, days: 90, label: 'Pro 90 ngày' },
+  PRO_LIFETIME: { amount: 149000, days: 0, label: 'Pro Trọn đời' },
+};
+
+const PENDING_TTL_SEC = 24 * 3600;
+const RATE_LIMIT_WINDOW_SEC = 60;
+const RATE_LIMIT_MAX_PER_IP = 10;
+
+// ==================== CRYPTO HELPERS ====================
+function toBase64Url(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function timingSafeEqualStr(a, b) {
+  const sa = String(a || '');
+  const sb = String(b || '');
+  const enc = new TextEncoder();
+  const ba = enc.encode(sa);
+  const bb = enc.encode(sb);
+  const max = Math.max(ba.length, bb.length);
+  let diff = ba.length ^ bb.length;
+  for (let i = 0; i < max; i++) {
+    diff |= (ba[i] || 0) ^ (bb[i] || 0);
+  }
+  return diff === 0;
+}
+
+async function importEd25519PrivateKey(pkcs8Pem) {
+  const cleaned = String(pkcs8Pem || '').replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+  if (!cleaned) throw new Error('Missing ED25519_PRIV_PKCS8_PEM secret');
+  const raw = atob(cleaned);
+  const der = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) der[i] = raw.charCodeAt(i);
+  return crypto.subtle.importKey('pkcs8', der, { name: 'Ed25519' }, false, ['sign']);
+}
+
+export async function signProLicense(pkcs8Pem, hwid, plan, days, nowSecOverride = null) {
+  const nowSec = nowSecOverride !== null ? nowSecOverride : Math.floor(Date.now() / 1000);
+  const expSec = days > 0 ? nowSec + Math.round(days * 86400) : 0;
+  const payload = {
+    v: 1,
+    tier: 'PRO',
+    hwid,
+    exp: expSec,
+    iat: nowSec,
+    plan,
+  };
+  const payloadB64 = toBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
+  const msgBytes = new TextEncoder().encode(`IDQH1.${payloadB64}`);
+  const privKey = await importEd25519PrivateKey(pkcs8Pem);
+  const sig = new Uint8Array(await crypto.subtle.sign('Ed25519', privKey, msgBytes));
+  return {
+    licenseKey: `IDQH1.${payloadB64}.${toBase64Url(sig)}`,
+    exp: expSec,
+    iat: nowSec,
+  };
+}
+
+function generateOrderCode() {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  const num = 100000 + (buf[0] % 900000);
+  return `IDQH${num}`;
+}
+
+function buildVietQrUrl(env, amount, orderCode) {
+  const bank = encodeURIComponent(String(env.BANK_CODE || 'MB').trim());
+  const acc = encodeURIComponent(String(env.BANK_ACCOUNT || '').trim());
+  const owner = encodeURIComponent(String(env.BANK_OWNER || '').trim());
+  const info = encodeURIComponent(orderCode);
+  return `https://img.vietqr.io/image/${bank}-${acc}-compact2.png?amount=${amount}&addInfo=${info}&accountName=${owner}`;
+}
+
+function corsHeaders(request, env) {
+  const reqOrigin = String(request.headers.get('Origin') || '');
+  const allowedCfg = String(env.ALLOWED_ORIGIN || 'https://ganznosuy.github.io')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const allow = allowedCfg.includes(reqOrigin) ? reqOrigin : allowedCfg[0] || '*';
+  return {
+    'Access-Control-Allow-Origin': allow,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Max-Age': '600',
+    Vary: 'Origin',
+  };
+}
+
+function jsonResponse(obj, status, headers) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...headers,
+    },
+  });
+}
+
+async function readJsonSafe(request) {
+  try {
+    const text = await request.text();
+    if (!text || text.length > 32768) return null;
+    return JSON.parse(text);
+  } catch (_) {
+    return null;
+  }
+}
+
+function extractOrderCode(text) {
+  const m = String(text || '').toUpperCase().match(/\b(IDQH[0-9]{6})\b/);
+  return m ? m[1] : null;
+}
+
+function extractAuthToken(request) {
+  const auth = String(request.headers.get('Authorization') || '').trim();
+  const m = auth.match(/^(?:Apikey|Bearer)\s+(.+)$/i);
+  if (m) return m[1].trim();
+  return String(request.headers.get('X-Api-Key') || '').trim();
+}
+
+// ==================== NOTIFICATIONS (BEST EFFORT) ====================
+async function sendAdminDiscordNotice(env, order) {
+  const webhook = String(env.ADMIN_DISCORD_WEBHOOK || '').trim();
+  if (!/^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/webhooks\//i.test(webhook)) return;
+  try {
+    await fetch(webhook, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: `💰 **Đơn Pro mới đã thanh toán**\n• Mã đơn: \`${order.code}\`\n• Gói: **${order.plan}** (${order.amount.toLocaleString('vi-VN')}đ)\n• HWID: \`${order.hwid}\`${order.email ? `\n• Email: ${order.email}` : ''}`,
+      }),
+    });
+  } catch (_) {}
+}
+
+async function sendResendEmail(env, order) {
+  const apiKey = String(env.RESEND_API_KEY || '').trim();
+  const from = String(env.RESEND_FROM || '').trim();
+  if (!apiKey || !from || !order.email) return;
+  try {
+    const expTxt = order.exp === 0 ? 'Trọn đời' : new Date(order.exp * 1000).toISOString().slice(0, 10);
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from,
+        to: [order.email],
+        subject: `Khóa bản quyền Pro (${order.code}) — In-Discord Quest Helper`,
+        text: [
+          `Cảm ơn bạn đã nâng cấp In-Discord Quest Helper Pro!`,
+          ``,
+          `Mã đơn: ${order.code}`,
+          `Gói: ${order.plan} (Hạn: ${expTxt})`,
+          `HWID: ${order.hwid}`,
+          ``,
+          `Khóa kích hoạt của bạn:`,
+          order.licenseKey,
+          ``,
+          `Cách kích hoạt: Mở Discord Desktop -> Ctrl + Shift + Q -> bấm nút biểu tượng chìa khóa -> dán khóa trên.`,
+        ].join('\n'),
+      }),
+    });
+  } catch (_) {}
+}
+
+async function checkRateLimit(env, ip) {
+  if (!env.ORDERS || !ip) return true;
+  const bucket = Math.floor(Date.now() / (RATE_LIMIT_WINDOW_SEC * 1000));
+  const key = `rl:${ip}:${bucket}`;
+  const cur = Number((await env.ORDERS.get(key)) || '0');
+  if (cur >= RATE_LIMIT_MAX_PER_IP) return false;
+  await env.ORDERS.put(key, String(cur + 1), { expirationTtl: RATE_LIMIT_WINDOW_SEC * 2 });
+  return true;
+}
+
+// ==================== ROUTE HANDLER ====================
+export default {
+  async fetch(request, env, ctx) {
+    const cors = corsHeaders(request, env);
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: cors });
+    }
+
+    const url = new URL(request.url);
+    const pathname = url.pathname.replace(/\/+$/, '') || '/';
+
+    if (pathname === '/health' && request.method === 'GET') {
+      return jsonResponse({ ok: true, service: 'idqh-license-worker' }, 200, cors);
+    }
+
+    // 1. Create PENDING Order & VietQR
+    if (pathname === '/order/create' && request.method === 'POST') {
+      const ip = String(request.headers.get('CF-Connecting-IP') || 'unknown');
+      const allowed = await checkRateLimit(env, ip);
+      if (!allowed) {
+        return jsonResponse({ ok: false, error: 'Quá nhiều yêu cầu, vui lòng thử lại sau 1 phút.' }, 429, cors);
+      }
+
+      const body = await readJsonSafe(request);
+      if (!body) return jsonResponse({ ok: false, error: 'Dữ liệu JSON không hợp lệ.' }, 400, cors);
+
+      const hwid = String(body.hwid || '').trim().toUpperCase();
+      const planKey = String(body.plan || '').trim().toUpperCase();
+      const email = String(body.email || '').trim().toLowerCase();
+
+      if (!HWID_RE.test(hwid)) {
+        return jsonResponse({ ok: false, error: 'Mã HWID không hợp lệ (định dạng IDQH-XXXX-XXXX-XXXX).' }, 400, cors);
+      }
+      const plan = PLANS[planKey];
+      if (!plan) {
+        return jsonResponse({ ok: false, error: 'Gói bản quyền không hợp lệ.' }, 400, cors);
+      }
+      if (email && !EMAIL_RE.test(email)) {
+        return jsonResponse({ ok: false, error: 'Địa chỉ email không hợp lệ.' }, 400, cors);
+      }
+      if (!env.BANK_ACCOUNT || env.BANK_ACCOUNT === '0000000000') {
+        return jsonResponse({ ok: false, error: 'Cổng thanh toán chưa được cấu hình số tài khoản.' }, 503, cors);
+      }
+
+      let code = generateOrderCode();
+      for (let i = 0; i < 5; i++) {
+        const existing = await env.ORDERS.get(`order:${code}`);
+        if (!existing) break;
+        code = generateOrderCode();
+      }
+
+      const nowIso = new Date().toISOString();
+      const order = {
+        code,
+        status: 'PENDING',
+        hwid,
+        plan: planKey,
+        planLabel: plan.label,
+        days: plan.days,
+        amount: plan.amount,
+        email: email || '',
+        createdAt: nowIso,
+        paidAt: null,
+        exp: 0,
+        licenseKey: '',
+      };
+      await env.ORDERS.put(`order:${code}`, JSON.stringify(order), { expirationTtl: PENDING_TTL_SEC });
+
+      return jsonResponse(
+        {
+          ok: true,
+          orderCode: code,
+          status: 'PENDING',
+          plan: planKey,
+          planLabel: plan.label,
+          amount: plan.amount,
+          hwid,
+          bankCode: env.BANK_CODE,
+          bankAccount: env.BANK_ACCOUNT,
+          bankOwner: env.BANK_OWNER,
+          qrUrl: buildVietQrUrl(env, plan.amount, code),
+        },
+        200,
+        cors
+      );
+    }
+
+    // 2. Poll Order Status
+    if (pathname === '/order/status' && request.method === 'GET') {
+      const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
+      if (!ORDER_CODE_RE.test(code)) {
+        return jsonResponse({ ok: false, error: 'Mã đơn không hợp lệ.' }, 400, cors);
+      }
+      const raw = await env.ORDERS.get(`order:${code}`);
+      if (!raw) return jsonResponse({ ok: false, error: 'Không tìm thấy đơn hàng hoặc đơn đã hết hạn.' }, 404, cors);
+      const order = JSON.parse(raw);
+
+      if (order.status === 'PAID') {
+        return jsonResponse(
+          {
+            ok: true,
+            orderCode: order.code,
+            status: 'PAID',
+            plan: order.plan,
+            planLabel: order.planLabel,
+            amount: order.amount,
+            hwid: order.hwid,
+            exp: order.exp,
+            paidAt: order.paidAt,
+            licenseKey: order.licenseKey,
+          },
+          200,
+          cors
+        );
+      }
+
+      return jsonResponse(
+        {
+          ok: true,
+          orderCode: order.code,
+          status: 'PENDING',
+          plan: order.plan,
+          planLabel: order.planLabel,
+          amount: order.amount,
+          hwid: order.hwid,
+        },
+        200,
+        cors
+      );
+    }
+
+    // 3. SePay Bank Transfer Webhook (Authoritative Ed25519 Issuance)
+    if (pathname === '/webhook/sepay' && request.method === 'POST') {
+      const expected = String(env.SEPAY_WEBHOOK_TOKEN || '').trim();
+      const received = extractAuthToken(request);
+      if (!expected || !received || !timingSafeEqualStr(received, expected)) {
+        return jsonResponse({ ok: false, error: 'Unauthorized' }, 401, cors);
+      }
+
+      const body = await readJsonSafe(request);
+      if (!body) return jsonResponse({ ok: false, error: 'Invalid JSON' }, 400, cors);
+
+      if (String(body.transferType || '').toLowerCase() !== 'in') {
+        return jsonResponse({ ok: true, ignored: 'outgoing transfer' }, 200, cors);
+      }
+
+      const txText = `${body.content || ''} ${body.description || ''} ${body.code || ''}`;
+      const orderCode = extractOrderCode(txText);
+      if (!orderCode) {
+        return jsonResponse({ ok: true, ignored: 'no matching order code' }, 200, cors);
+      }
+
+      const raw = await env.ORDERS.get(`order:${orderCode}`);
+      if (!raw) {
+        return jsonResponse({ ok: true, ignored: 'order not found' }, 200, cors);
+      }
+
+      const order = JSON.parse(raw);
+      // Idempotency: duplicate webhook deliveries return success without re-signing
+      if (order.status === 'PAID') {
+        return jsonResponse({ ok: true, status: 'PAID', idempotent: true, orderCode }, 200, cors);
+      }
+
+      const transferAmount = Number(body.transferAmount || 0);
+      if (!Number.isFinite(transferAmount) || transferAmount < order.amount) {
+        order.underpaidAmount = transferAmount;
+        order.lastTxId = String(body.id || '');
+        await env.ORDERS.put(`order:${orderCode}`, JSON.stringify(order), { expirationTtl: PENDING_TTL_SEC });
+        return jsonResponse({ ok: true, status: 'UNDERPAID', expected: order.amount, received: transferAmount }, 200, cors);
+      }
+
+      const signed = await signProLicense(env.ED25519_PRIV_PKCS8_PEM, order.hwid, order.plan, order.days);
+      order.status = 'PAID';
+      order.paidAt = new Date().toISOString();
+      order.txId = String(body.id || '');
+      order.paidAmount = transferAmount;
+      order.exp = signed.exp;
+      order.licenseKey = signed.licenseKey;
+
+      // Paid orders persist without TTL so buyers can always re-fetch via order code
+      await env.ORDERS.put(`order:${orderCode}`, JSON.stringify(order));
+
+      const notifyTask = Promise.all([sendAdminDiscordNotice(env, order), sendResendEmail(env, order)]);
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        ctx.waitUntil(notifyTask);
+      } else {
+        await notifyTask;
+      }
+
+      return jsonResponse({ ok: true, status: 'PAID', orderCode }, 200, cors);
+    }
+
+    // 4. Protected Admin Manual Key Issuer
+    if (pathname === '/admin/issue' && request.method === 'POST') {
+      const expected = String(env.ADMIN_API_KEY || '').trim();
+      const received = extractAuthToken(request);
+      if (!expected || !received || !timingSafeEqualStr(received, expected)) {
+        return jsonResponse({ ok: false, error: 'Unauthorized' }, 401, cors);
+      }
+      const body = await readJsonSafe(request);
+      if (!body) return jsonResponse({ ok: false, error: 'Invalid JSON' }, 400, cors);
+      const hwid = String(body.hwid || '').trim().toUpperCase();
+      const days = Number(body.days || 0);
+      const plan = String(body.plan || (days > 0 ? `PRO_${days}D` : 'PRO_LIFETIME')).trim();
+      if (!HWID_RE.test(hwid)) {
+        return jsonResponse({ ok: false, error: 'Invalid HWID' }, 400, cors);
+      }
+      const signed = await signProLicense(env.ED25519_PRIV_PKCS8_PEM, hwid, plan, days);
+      return jsonResponse({ ok: true, hwid, plan, ...signed }, 200, cors);
+    }
+
+    return jsonResponse({ ok: false, error: 'Not found' }, 404, cors);
+  },
+};

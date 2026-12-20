@@ -1067,19 +1067,67 @@
   <!-- Back to top button with circular progress ring -->
   <button id="to-top" type="button" aria-label="Kéo lên đầu trang" title="Lên đầu trang"><span>↑</span></button>
 
-  <!-- Pro Activation Modal -->
+  <!-- Pro Checkout & Activation Modal -->
   <div class="modal-bg" id="pro-modal" role="dialog" aria-modal="true" aria-labelledby="pm-title">
     <div class="modal">
-      <h3 id="pm-title">👑 Kích hoạt bản quyền Pro</h3>
-      <p>Khóa bản quyền Pro được cấp riêng cho thiết bị của bạn (1 người dùng):</p>
-      <ol style="padding-left:18px;color:var(--sub);font-size:13.8px;line-height:1.65;margin:0 0 16px">
-        <li>Mở Discord Desktop → nhấn <b>Ctrl + Shift + Q</b> → bấm vào nút <b>🔑 0/5 hôm nay</b> để xem và <b>Sao chép mã thiết bị (HWID)</b>.</li>
-        <li>Gửi mã thiết bị cho tác giả qua GitHub / kênh hỗ trợ để nhận khóa kích hoạt Pro.</li>
-        <li>Dán khóa vào ô kích hoạt trong app để mở khóa ngay <b>PRO ∞</b>.</li>
-      </ol>
-      <div style="display:flex;justify-content:flex-end;gap:8px">
-        <a class="btn btn-ghost btn-sm" href="https://github.com/GanZnosuy/in-discord-quest-helper/issues/new">Liên hệ qua GitHub</a>
-        <button class="btn btn-primary btn-sm" type="button" id="close-pro-modal">Đóng</button>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+        <h3 id="pm-title" style="margin:0">👑 Nâng cấp bản quyền Pro</h3>
+        <button class="btn btn-ghost btn-sm" type="button" id="close-pro-modal" aria-label="Đóng">✕</button>
+      </div>
+
+      <!-- Step 1: Select plan & enter HWID -->
+      <div id="co-step-form">
+        <p>Mỗi khóa Pro gắn riêng với <b>1 thiết bị</b>. Mở Discord Desktop → nhấn <b>Ctrl + Shift + Q</b> → bấm biểu tượng chìa khóa để lấy mã thiết bị.</p>
+        <div style="display:grid;gap:10px;margin:12px 0 14px">
+          <label style="display:grid;gap:4px;font-size:12.5px;color:var(--sub)">
+            Gói bản quyền
+            <select id="co-plan" style="background:#0c0d13;border:1px solid var(--line-hi);border-radius:10px;padding:9px 11px;color:var(--text);font-size:13.5px">
+              <option value="PRO_30D">Pro 30 ngày — 29.000đ</option>
+              <option value="PRO_90D">Pro 90 ngày — 69.000đ</option>
+              <option value="PRO_LIFETIME" selected>Pro Trọn đời — 149.000đ (Phổ biến)</option>
+            </select>
+          </label>
+          <label style="display:grid;gap:4px;font-size:12.5px;color:var(--sub)">
+            Mã thiết bị (HWID)
+            <input id="co-hwid" type="text" placeholder="Ví dụ: IDQH-A1B2-C3D4-E5F6" autocomplete="off"
+              style="background:#0c0d13;border:1px solid var(--line-hi);border-radius:10px;padding:9px 11px;color:var(--text);font-size:13.5px" />
+          </label>
+          <label style="display:grid;gap:4px;font-size:12.5px;color:var(--sub)">
+            Email nhận khóa dự phòng (không bắt buộc)
+            <input id="co-email" type="email" placeholder="ban@email.com"
+              style="background:#0c0d13;border:1px solid var(--line-hi);border-radius:10px;padding:9px 11px;color:var(--text);font-size:13.5px" />
+          </label>
+        </div>
+        <div id="co-err" style="display:none;color:#fca5a5;font-size:12.5px;margin-bottom:10px"></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+          <a class="btn btn-ghost btn-sm" href="https://github.com/GanZnosuy/in-discord-quest-helper/issues/new">Nhận key thủ công</a>
+          <button class="btn btn-primary btn-sm" type="button" id="co-submit">Tạo mã thanh toán VietQR</button>
+        </div>
+      </div>
+
+      <!-- Step 2: Live VietQR waiting screen -->
+      <div id="co-step-qr" style="display:none;text-align:center">
+        <p style="margin-bottom:10px">Quét mã QR bằng app ngân hàng / MoMo. Giữ nguyên nội dung chuyển khoản:</p>
+        <img id="co-qr-img" alt="Mã thanh toán VietQR" style="width:230px;max-width:100%;border-radius:12px;border:1px solid var(--line-hi);background:#fff;padding:6px;margin-bottom:10px" />
+        <div style="text-align:left;background:#0c0d13;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:13px;display:grid;gap:6px;margin-bottom:12px">
+          <div style="display:flex;justify-content:space-between"><span style="color:var(--sub)">Số tiền:</span><b id="co-amount" style="color:var(--green)"></b></div>
+          <div style="display:flex;justify-content:space-between;align-items:center"><span style="color:var(--sub)">Nội dung CK:</span><b id="co-code" style="color:#c7d2fe"></b></div>
+          <div style="display:flex;justify-content:space-between"><span style="color:var(--sub)">Tài khoản:</span><span id="co-bank" style="color:var(--text)"></span></div>
+        </div>
+        <div id="co-poll-txt" style="font-size:12.5px;color:#fde68a;margin-bottom:12px">⏳ Đang chờ xác nhận chuyển khoản (tự kiểm tra mỗi 3 giây)...</div>
+        <div style="display:flex;gap:8px;justify-content:center">
+          <button class="btn btn-ghost btn-sm" type="button" id="co-copy-code">Copy nội dung CK</button>
+          <button class="btn btn-ghost btn-sm" type="button" id="co-back">Đổi gói</button>
+        </div>
+      </div>
+
+      <!-- Step 3: Issued Key -->
+      <div id="co-step-done" style="display:none;text-align:center">
+        <div style="font-size:36px;margin-bottom:6px">🎉</div>
+        <h4 style="margin:0 0 6px;font-size:17px;color:var(--green)">Thanh toán thành công!</h4>
+        <p style="margin-bottom:10px">Dán khóa bên dưới vào cửa sổ kích hoạt trong Discord (<b>Ctrl + Shift + Q</b> → biểu tượng chìa khóa):</p>
+        <div class="codebox" style="margin-bottom:12px;text-align:left"><span id="co-key"></span></div>
+        <button class="btn btn-emerald btn-sm" type="button" id="co-copy-key" style="width:100%">Sao chép khóa Pro</button>
       </div>
     </div>
   </div>
@@ -1278,11 +1326,96 @@
       });
     });
 
-    // Modal
+    // Pro Checkout Modal (VietQR auto-poll when PAYMENT_API_BASE is configured; clean manual fallback otherwise)
+    const PAYMENT_API_BASE = ''; // Set to your deployed Worker URL, e.g. 'https://idqh-license-worker.<name>.workers.dev'
     const modal = document.getElementById('pro-modal');
-    document.getElementById('open-pro-modal').addEventListener('click', () => modal.classList.add('open'));
-    document.getElementById('close-pro-modal').addEventListener('click', () => modal.classList.remove('open'));
-    modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+    const stepForm = document.getElementById('co-step-form');
+    const stepQr = document.getElementById('co-step-qr');
+    const stepDone = document.getElementById('co-step-done');
+    const errEl = document.getElementById('co-err');
+    let pollTimer = null;
+
+    function showCheckoutStep(step) {
+      stepForm.style.display = step === 'form' ? 'block' : 'none';
+      stepQr.style.display = step === 'qr' ? 'block' : 'none';
+      stepDone.style.display = step === 'done' ? 'block' : 'none';
+    }
+    function stopPoll() {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    }
+    function showErr(msg) {
+      errEl.textContent = msg;
+      errEl.style.display = msg ? 'block' : 'none';
+    }
+
+    document.getElementById('open-pro-modal').addEventListener('click', () => {
+      const planMap = { month: 'PRO_30D', quarter: 'PRO_90D', life: 'PRO_LIFETIME' };
+      document.getElementById('co-plan').value = planMap[curPlan] || 'PRO_LIFETIME';
+      showErr('');
+      showCheckoutStep('form');
+      modal.classList.add('open');
+    });
+    document.getElementById('close-pro-modal').addEventListener('click', () => { stopPoll(); modal.classList.remove('open'); });
+    document.getElementById('co-back').addEventListener('click', () => { stopPoll(); showCheckoutStep('form'); });
+    modal.addEventListener('click', (e) => { if (e.target === modal) { stopPoll(); modal.classList.remove('open'); } });
+
+    document.getElementById('co-submit').addEventListener('click', async () => {
+      showErr('');
+      const hwid = document.getElementById('co-hwid').value.trim().toUpperCase();
+      const plan = document.getElementById('co-plan').value;
+      const email = document.getElementById('co-email').value.trim();
+      if (!/^IDQH-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(hwid)) {
+        showErr('Vui lòng nhập đúng mã thiết bị (dạng IDQH-XXXX-XXXX-XXXX).');
+        return;
+      }
+      if (!PAYMENT_API_BASE) {
+        try { await navigator.clipboard.writeText(hwid); } catch (_) {}
+        showErr('Thanh toán tự động đang được cấu hình. Đã sao chép mã thiết bị — vui lòng bấm "Nhận key thủ công" để liên hệ tác giả.');
+        return;
+      }
+      const btn = document.getElementById('co-submit');
+      btn.disabled = true;
+      btn.textContent = 'Đang tạo mã QR...';
+      try {
+        const res = await fetch(`${PAYMENT_API_BASE.replace(/\/+$/, '')}/order/create`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ hwid, plan, email }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          showErr(data.error || 'Không tạo được đơn hàng.');
+          return;
+        }
+        document.getElementById('co-qr-img').src = data.qrUrl;
+        document.getElementById('co-amount').textContent = Number(data.amount).toLocaleString('vi-VN') + 'đ';
+        document.getElementById('co-code').textContent = data.orderCode;
+        document.getElementById('co-bank').textContent = `${data.bankCode} • ${data.bankAccount}`;
+        showCheckoutStep('qr');
+
+        stopPoll();
+        pollTimer = setInterval(async () => {
+          try {
+            const sr = await fetch(`${PAYMENT_API_BASE.replace(/\/+$/, '')}/order/status?code=${encodeURIComponent(data.orderCode)}`);
+            if (!sr.ok) return;
+            const st = await sr.json();
+            if (st.status === 'PAID' && st.licenseKey) {
+              stopPoll();
+              document.getElementById('co-key').textContent = st.licenseKey;
+              showCheckoutStep('done');
+            }
+          } catch (_) {}
+        }, 3000);
+      } catch (_) {
+        showErr('Không kết nối được máy chủ thanh toán. Vui lòng thử lại.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Tạo mã thanh toán VietQR';
+      }
+    });
+
+    document.getElementById('co-copy-code').addEventListener('click', (e) => copyById('co-code', e.target));
+    document.getElementById('co-copy-key').addEventListener('click', (e) => copyById('co-key', e.target));
   </script>
 </body>
 </html>

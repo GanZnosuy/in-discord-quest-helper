@@ -9,3 +9,5 @@ license.key
 .owner_keys/
 .idqh_sec.json
 *.pem
+.wrangler/
+.dev.vars

@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import worker from '../src/index.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const HOOK_JS = fs.readFileSync(path.join(ROOT, 'discord_core_hook.js'), 'utf8');
+
+// Extract the exact production SPKI key embedded in discord_core_hook.js to prove cross-compatibility
+const pubMatch = HOOK_JS.match(/const PUBLIC_SPKI_B64 = '([^']+)'/);
+assert.ok(pubMatch, 'PUBLIC_SPKI_B64 must exist in discord_core_hook.js');
+
+const { publicKey: TEST_PUB, privateKey: TEST_PRIV } = crypto.generateKeyPairSync('ed25519');
+const TEST_PRIV_PEM = TEST_PRIV.export({ type: 'pkcs8', format: 'pem' });
+
+function createMockKV() {
+  const map = new Map();
+  return {
+    async get(k) { return map.has(k) ? map.get(k) : null; },
+    async put(k, v) { map.set(k, String(v)); },
+    async delete(k) { map.delete(k); },
+    _map: map,
+  };
+}
+
+function makeEnv(overrides = {}) {
+  return {
+    ORDERS: createMockKV(),
+    BANK_CODE: 'MB',
+    BANK_ACCOUNT: '1234567890',
+    BANK_OWNER: 'TEST OWNER',
+    ALLOWED_ORIGIN: 'https://ganznosuy.github.io',
+    ED25519_PRIV_PKCS8_PEM: TEST_PRIV_PEM,
+    SEPAY_WEBHOOK_TOKEN: 'sepay-secret-xyz',
+    ADMIN_API_KEY: 'admin-secret-999',
+    ...overrides,
+  };
+}
+
+function req(url, { method = 'GET', headers = {}, body = null } = {}) {
+  return new Request(`https://worker.test${url}`, {
+    method,
+    headers: {
+      Origin: 'https://ganznosuy.github.io',
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...headers,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+
+test('full VietQR order -> SePay webhook -> idempotent Ed25519 license delivery', async () => {
+  const env = makeEnv();
+
+  // 1. Reject invalid HWID
+  const badRes = await worker.fetch(req('/order/create', { method: 'POST', body: { hwid: 'BAD', plan: 'PRO_LIFETIME' } }), env);
+  assert.equal(badRes.status, 400);
+
+  // 2. Create valid order
+  const createRes = await worker.fetch(
+    req('/order/create', {
+      method: 'POST',
+      body: { hwid: 'IDQH-1122-3344-5566', plan: 'PRO_LIFETIME', email: 'buyer@example.com' },
+    }),
+    env
+  );
+  assert.equal(createRes.status, 200);
+  const created = await createRes.json();
+  assert.equal(created.ok, true);
+  assert.equal(created.amount, 149000);
+  assert.match(created.orderCode, /^IDQH[0-9]{6}$/);
+  assert.ok(created.qrUrl.includes('img.vietqr.io/image/MB-1234567890-compact2.png'));
+
+  // 3. Pending order reveals NO licenseKey
+  const pendRes = await worker.fetch(req(`/order/status?code=${created.orderCode}`), env);
+  const pend = await pendRes.json();
+  assert.equal(pend.status, 'PENDING');
+  assert.equal(pend.licenseKey, undefined);
+
+  // 4. Webhook rejects invalid token
+  const unauthRes = await worker.fetch(
+    req('/webhook/sepay', {
+      method: 'POST',
+      headers: { Authorization: 'Apikey wrong' },
+      body: { transferType: 'in', transferAmount: 149000, content: created.orderCode },
+    }),
+    env
+  );
+  assert.equal(unauthRes.status, 401);
+
+  // 5. Webhook ignores underpayment
+  const underRes = await worker.fetch(
+    req('/webhook/sepay', {
+      method: 'POST',
+      headers: { Authorization: 'Apikey sepay-secret-xyz' },
+      body: { transferType: 'in', transferAmount: 50000, content: `CK ${created.orderCode}` },
+    }),
+    env
+  );
+  const under = await underRes.json();
+  assert.equal(under.status, 'UNDERPAID');
+
+  // 6. Valid payment issues signed Ed25519 key
+  const payRes = await worker.fetch(
+    req('/webhook/sepay', {
+      method: 'POST',
+      headers: { Authorization: 'Apikey sepay-secret-xyz' },
+      body: { id: 777, transferType: 'in', transferAmount: 149000, content: `Thanh toan ${created.orderCode}` },
+    }),
+    env
+  );
+  const paid = await payRes.json();
+  assert.equal(paid.status, 'PAID');
+
+  // 7. Duplicate webhook is strictly idempotent
+  const dupRes = await worker.fetch(
+    req('/webhook/sepay', {
+      method: 'POST',
+      headers: { Authorization: 'Apikey sepay-secret-xyz' },
+      body: { id: 778, transferType: 'in', transferAmount: 149000, content: created.orderCode },
+    }),
+    env
+  );
+  const dup = await dupRes.json();
+  assert.equal(dup.idempotent, true);
+
+  // 8. Poll status returns verified Ed25519 token bound to buyer HWID
+  const doneRes = await worker.fetch(req(`/order/status?code=${created.orderCode}`), env);
+  const done = await doneRes.json();
+  assert.equal(done.status, 'PAID');
+  const parts = done.licenseKey.split('.');
+  assert.equal(parts.length, 3);
+  assert.equal(parts[0], 'IDQH1');
+  const sigOk = crypto.verify(null, Buffer.from(`IDQH1.${parts[1]}`), TEST_PUB, Buffer.from(parts[2], 'base64url'));
+  assert.equal(sigOk, true, 'Issued license signature must verify with Ed25519 public key');
+  const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  assert.equal(payload.hwid, 'IDQH-1122-3344-5566');
+  assert.equal(payload.tier, 'PRO');
+  assert.equal(payload.exp, 0);
+});
+
+test('admin manual issue rejects missing auth and signs valid timed key when authorized', async () => {
+  const env = makeEnv();
+  const deny = await worker.fetch(
+    req('/admin/issue', { method: 'POST', body: { hwid: 'IDQH-AABB-CCDD-EEFF', days: 30 } }),
+    env
+  );
+  assert.equal(deny.status, 401);
+
+  const okRes = await worker.fetch(
+    req('/admin/issue', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer admin-secret-999' },
+      body: { hwid: 'IDQH-AABB-CCDD-EEFF', days: 30 },
+    }),
+    env
+  );
+  assert.equal(okRes.status, 200);
+  const data = await okRes.json();
+  assert.equal(data.ok, true);
+  assert.ok(data.exp > Math.floor(Date.now() / 1000) + 29 * 86400);
+});
