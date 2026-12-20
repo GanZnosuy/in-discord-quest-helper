@@ -1101,20 +1101,25 @@
         <div id="co-err" style="display:none;color:#fca5a5;font-size:12.5px;margin-bottom:10px"></div>
         <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
           <a class="btn btn-ghost btn-sm" href="https://github.com/GanZnosuy/in-discord-quest-helper/issues/new">Nhận key thủ công</a>
-          <button class="btn btn-primary btn-sm" type="button" id="co-submit">Tạo mã thanh toán VietQR</button>
+          <button class="btn btn-primary btn-sm" type="button" id="co-submit">Thanh toán bằng ZaloPay</button>
         </div>
       </div>
 
-      <!-- Step 2: Live VietQR waiting screen -->
+      <!-- Step 2: ZaloPay / VietQR waiting screen -->
       <div id="co-step-qr" style="display:none;text-align:center">
-        <p style="margin-bottom:10px">Quét mã QR bằng app ngân hàng / MoMo. Giữ nguyên nội dung chuyển khoản:</p>
-        <img id="co-qr-img" alt="Mã thanh toán VietQR" style="width:230px;max-width:100%;border-radius:12px;border:1px solid var(--line-hi);background:#fff;padding:6px;margin-bottom:10px" />
-        <div style="text-align:left;background:#0c0d13;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:13px;display:grid;gap:6px;margin-bottom:12px">
+        <p id="co-qr-desc" style="margin-bottom:10px">Quét mã <b>ZaloPay</b> bên dưới và ghi đúng nội dung chuyển khoản:</p>
+        <img id="co-qr-img" alt="Mã thanh toán ZaloPay" style="display:none;width:230px;max-width:100%;border-radius:12px;border:1px solid var(--line-hi);background:#fff;padding:6px;margin:0 auto 10px" />
+        <div style="text-align:left;background:#0c0d13;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:13px;display:grid;gap:6px;margin-bottom:10px">
           <div style="display:flex;justify-content:space-between"><span style="color:var(--sub)">Số tiền:</span><b id="co-amount" style="color:var(--green)"></b></div>
           <div style="display:flex;justify-content:space-between;align-items:center"><span style="color:var(--sub)">Nội dung CK:</span><b id="co-code" style="color:#c7d2fe"></b></div>
-          <div style="display:flex;justify-content:space-between"><span style="color:var(--sub)">Tài khoản:</span><span id="co-bank" style="color:var(--text)"></span></div>
+          <div style="display:flex;justify-content:space-between"><span style="color:var(--sub)">Tài khoản nhận:</span><span id="co-bank" style="color:var(--text)"></span></div>
         </div>
-        <div id="co-poll-txt" style="font-size:12.5px;color:#fde68a;margin-bottom:12px">⏳ Đang chờ xác nhận chuyển khoản (tự kiểm tra mỗi 3 giây)...</div>
+        <div id="co-notify-wrap" style="display:none;margin-bottom:10px">
+          <input id="co-note" type="text" placeholder="Mã giao dịch / tên ZaloPay của bạn (tùy chọn)"
+            style="width:100%;background:#0c0d13;border:1px solid var(--line-hi);border-radius:9px;padding:8px 10px;color:var(--text);font-size:12.5px;margin-bottom:8px" />
+          <button class="btn btn-emerald btn-sm" type="button" id="co-notify-btn" style="width:100%">✓ Tôi đã chuyển khoản qua ZaloPay</button>
+        </div>
+        <div id="co-poll-txt" style="font-size:12.5px;color:#fde68a;margin-bottom:12px">⏳ Đang chờ xác nhận thanh toán (tự cập nhật mỗi 3 giây)...</div>
         <div style="display:flex;gap:8px;justify-content:center">
           <button class="btn btn-ghost btn-sm" type="button" id="co-copy-code">Copy nội dung CK</button>
           <button class="btn btn-ghost btn-sm" type="button" id="co-back">Đổi gói</button>
@@ -1387,10 +1392,21 @@
           showErr(data.error || 'Không tạo được đơn hàng.');
           return;
         }
-        document.getElementById('co-qr-img').src = data.qrUrl;
+        const qrImg = document.getElementById('co-qr-img');
+        if (data.qrUrl) { qrImg.src = data.qrUrl; qrImg.style.display = 'block'; }
+        else { qrImg.style.display = 'none'; }
         document.getElementById('co-amount').textContent = Number(data.amount).toLocaleString('vi-VN') + 'đ';
         document.getElementById('co-code').textContent = data.orderCode;
-        document.getElementById('co-bank').textContent = `${data.bankCode} • ${data.bankAccount}`;
+        document.getElementById('co-bank').textContent = `${data.bankCode || 'ZaloPay'} • ${data.bankAccount || ''}${data.bankOwner ? ' (' + data.bankOwner + ')' : ''}`;
+        const isZalo = data.paymentMode === 'zalopay_manual';
+        document.getElementById('co-qr-desc').innerHTML = isZalo
+          ? 'Chuyển tiền qua <b>ZaloPay</b> và ghi đúng nội dung CK, sau đó bấm nút xác nhận bên dưới:'
+          : 'Quét mã QR bằng app ngân hàng / MoMo. Giữ nguyên nội dung chuyển khoản:';
+        document.getElementById('co-notify-wrap').style.display = isZalo ? 'block' : 'none';
+        document.getElementById('co-notify-btn').disabled = false;
+        document.getElementById('co-notify-btn').textContent = '✓ Tôi đã chuyển khoản qua ZaloPay';
+        document.getElementById('co-poll-txt').textContent = '⏳ Đang chờ xác nhận thanh toán (tự cập nhật mỗi 3 giây)...';
+        window.__coOrderCode = data.orderCode;
         showCheckoutStep('qr');
 
         stopPoll();
@@ -1399,6 +1415,9 @@
             const sr = await fetch(`${PAYMENT_API_BASE.replace(/\/+$/, '')}/order/status?code=${encodeURIComponent(data.orderCode)}`);
             if (!sr.ok) return;
             const st = await sr.json();
+            if (st.status === 'WAITING_CONFIRM') {
+              document.getElementById('co-poll-txt').textContent = '📨 Đã gửi báo thanh toán! Đợi chủ shop duyệt là key tự hiện ngay tại đây...';
+            }
             if (st.status === 'PAID' && st.licenseKey) {
               stopPoll();
               document.getElementById('co-key').textContent = st.licenseKey;
@@ -1410,7 +1429,32 @@
         showErr('Không kết nối được máy chủ thanh toán. Vui lòng thử lại.');
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Tạo mã thanh toán VietQR';
+        btn.textContent = 'Thanh toán bằng ZaloPay';
+      }
+    });
+
+    document.getElementById('co-notify-btn').addEventListener('click', async () => {
+      const code = window.__coOrderCode;
+      if (!code || !PAYMENT_API_BASE) return;
+      const nb = document.getElementById('co-notify-btn');
+      nb.disabled = true;
+      nb.textContent = 'Đang gửi thông báo...';
+      try {
+        const r = await fetch(`${PAYMENT_API_BASE.replace(/\/+$/, '')}/order/notify-paid`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderCode: code, note: document.getElementById('co-note').value.trim() }),
+        });
+        if (r.ok) {
+          nb.textContent = 'Đã báo đã chuyển khoản ✓';
+          document.getElementById('co-poll-txt').textContent = '📨 Đã gửi thông báo! Ngay khi chủ shop xác nhận ZaloPay, key sẽ tự hiện ở đây...';
+        } else {
+          nb.disabled = false;
+          nb.textContent = 'Thử gửi lại';
+        }
+      } catch (_) {
+        nb.disabled = false;
+        nb.textContent = 'Thử gửi lại';
       }
     });
 

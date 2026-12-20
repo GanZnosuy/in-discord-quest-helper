@@ -90,6 +90,51 @@ function buildVietQrUrl(env, amount, orderCode) {
   return `https://img.vietqr.io/image/${bank}-${acc}-compact2.png?amount=${amount}&addInfo=${info}&accountName=${owner}`;
 }
 
+function buildOrderQrInfo(env, amount, orderCode) {
+  const mode = String(env.PAYMENT_MODE || 'zalopay_manual').trim().toLowerCase();
+  if (mode === 'zalopay_manual') {
+    const qrUrl = /^https:\/\//i.test(String(env.ZALOPAY_QR_URL || '').trim())
+      ? String(env.ZALOPAY_QR_URL).trim()
+      : '';
+    return {
+      paymentMode: 'zalopay_manual',
+      qrUrl,
+      providerLabel: 'ZaloPay',
+      accountLabel: String(env.ZALOPAY_PHONE || '').trim(),
+      ownerLabel: String(env.ZALOPAY_OWNER || '').trim(),
+    };
+  }
+  return {
+    paymentMode: 'sepay',
+    qrUrl: buildVietQrUrl(env, amount, orderCode),
+    providerLabel: String(env.BANK_CODE || 'MB').trim(),
+    accountLabel: String(env.BANK_ACCOUNT || '').trim(),
+    ownerLabel: String(env.BANK_OWNER || '').trim(),
+  };
+}
+
+async function sendAdminPendingNotice(env, order, note) {
+  const webhook = String(env.ADMIN_DISCORD_WEBHOOK || '').trim();
+  if (!/^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/webhooks\//i.test(webhook)) return;
+  try {
+    await fetch(webhook, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: [
+          `🔔 **Khách báo đã chuyển ZaloPay — cần duyệt**`,
+          `• Mã đơn: \`${order.code}\``,
+          `• Gói: **${order.plan}** (${order.amount.toLocaleString('vi-VN')}đ)`,
+          `• HWID: \`${order.hwid}\``,
+          note ? `• Lời nhắn/Mã GD: ${note}` : null,
+          order.email ? `• Email: ${order.email}` : null,
+          `• Duyệt tự động gửi key: \`POST /admin/approve { "orderCode": "${order.code}" }\``,
+        ].filter(Boolean).join('\n'),
+      }),
+    });
+  } catch (_) {}
+}
+
 function corsHeaders(request, env) {
   const reqOrigin = String(request.headers.get('Origin') || '');
   const allowedCfg = String(env.ALLOWED_ORIGIN || 'https://ganznosuy.github.io')
@@ -237,7 +282,8 @@ export default {
       if (email && !EMAIL_RE.test(email)) {
         return jsonResponse({ ok: false, error: 'Địa chỉ email không hợp lệ.' }, 400, cors);
       }
-      if (!env.BANK_ACCOUNT || env.BANK_ACCOUNT === '0000000000') {
+      const mode = String(env.PAYMENT_MODE || 'zalopay_manual').trim().toLowerCase();
+      if (mode === 'sepay' && (!env.BANK_ACCOUNT || env.BANK_ACCOUNT === '0000000000')) {
         return jsonResponse({ ok: false, error: 'Cổng thanh toán chưa được cấu hình số tài khoản.' }, 503, cors);
       }
 
@@ -252,6 +298,7 @@ export default {
       const order = {
         code,
         status: 'PENDING',
+        paymentMode: mode,
         hwid,
         plan: planKey,
         planLabel: plan.label,
@@ -264,6 +311,7 @@ export default {
         licenseKey: '',
       };
       await env.ORDERS.put(`order:${code}`, JSON.stringify(order), { expirationTtl: PENDING_TTL_SEC });
+      const qrInfo = buildOrderQrInfo(env, plan.amount, code);
 
       return jsonResponse(
         {
@@ -274,10 +322,11 @@ export default {
           planLabel: plan.label,
           amount: plan.amount,
           hwid,
-          bankCode: env.BANK_CODE,
-          bankAccount: env.BANK_ACCOUNT,
-          bankOwner: env.BANK_OWNER,
-          qrUrl: buildVietQrUrl(env, plan.amount, code),
+          bankCode: qrInfo.providerLabel,
+          bankAccount: qrInfo.accountLabel,
+          bankOwner: qrInfo.ownerLabel,
+          paymentMode: qrInfo.paymentMode,
+          qrUrl: qrInfo.qrUrl,
         },
         200,
         cors
@@ -317,7 +366,7 @@ export default {
         {
           ok: true,
           orderCode: order.code,
-          status: 'PENDING',
+          status: order.status,
           plan: order.plan,
           planLabel: order.planLabel,
           amount: order.amount,
@@ -326,6 +375,68 @@ export default {
         200,
         cors
       );
+    }
+
+    // 2b. Buyer reports ZaloPay transfer sent -> pings Admin Discord Webhook
+    if (pathname === '/order/notify-paid' && request.method === 'POST') {
+      const ip = String(request.headers.get('CF-Connecting-IP') || 'unknown');
+      const allowed = await checkRateLimit(env, ip);
+      if (!allowed) {
+        return jsonResponse({ ok: false, error: 'Quá nhiều yêu cầu, vui lòng thử lại sau.' }, 429, cors);
+      }
+      const body = await readJsonSafe(request);
+      if (!body) return jsonResponse({ ok: false, error: 'Dữ liệu JSON không hợp lệ.' }, 400, cors);
+      const code = String(body.orderCode || '').trim().toUpperCase();
+      const note = String(body.note || '').trim().slice(0, 140);
+      if (!ORDER_CODE_RE.test(code)) {
+        return jsonResponse({ ok: false, error: 'Mã đơn không hợp lệ.' }, 400, cors);
+      }
+      const raw = await env.ORDERS.get(`order:${code}`);
+      if (!raw) return jsonResponse({ ok: false, error: 'Không tìm thấy đơn hàng.' }, 404, cors);
+      const order = JSON.parse(raw);
+      if (order.status === 'PAID') {
+        return jsonResponse({ ok: true, status: 'PAID', orderCode: code, licenseKey: order.licenseKey }, 200, cors);
+      }
+      order.status = 'WAITING_CONFIRM';
+      order.buyerNote = note;
+      order.notifiedAt = new Date().toISOString();
+      await env.ORDERS.put(`order:${code}`, JSON.stringify(order), { expirationTtl: PENDING_TTL_SEC });
+      const notice = sendAdminPendingNotice(env, order, note);
+      if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(notice);
+      else await notice;
+      return jsonResponse({ ok: true, status: 'WAITING_CONFIRM', orderCode: code }, 200, cors);
+    }
+
+    // 2c. Admin approves a ZaloPay order -> signs Ed25519 key & delivers to polling buyer + email
+    if (pathname === '/admin/approve' && request.method === 'POST') {
+      const expected = String(env.ADMIN_API_KEY || '').trim();
+      const received = extractAuthToken(request);
+      if (!expected || !received || !timingSafeEqualStr(received, expected)) {
+        return jsonResponse({ ok: false, error: 'Unauthorized' }, 401, cors);
+      }
+      const body = await readJsonSafe(request);
+      if (!body) return jsonResponse({ ok: false, error: 'Invalid JSON' }, 400, cors);
+      const code = String(body.orderCode || '').trim().toUpperCase();
+      if (!ORDER_CODE_RE.test(code)) {
+        return jsonResponse({ ok: false, error: 'Invalid orderCode' }, 400, cors);
+      }
+      const raw = await env.ORDERS.get(`order:${code}`);
+      if (!raw) return jsonResponse({ ok: false, error: 'Order not found' }, 404, cors);
+      const order = JSON.parse(raw);
+      if (order.status === 'PAID') {
+        return jsonResponse({ ok: true, status: 'PAID', idempotent: true, orderCode: code, licenseKey: order.licenseKey }, 200, cors);
+      }
+      const signed = await signProLicense(env.ED25519_PRIV_PKCS8_PEM, order.hwid, order.plan, order.days);
+      order.status = 'PAID';
+      order.paidAt = new Date().toISOString();
+      order.paidAmount = order.amount;
+      order.exp = signed.exp;
+      order.licenseKey = signed.licenseKey;
+      await env.ORDERS.put(`order:${code}`, JSON.stringify(order));
+      const notifyTask = Promise.all([sendAdminDiscordNotice(env, order), sendResendEmail(env, order)]);
+      if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(notifyTask);
+      else await notifyTask;
+      return jsonResponse({ ok: true, status: 'PAID', orderCode: code, hwid: order.hwid, licenseKey: order.licenseKey, exp: order.exp }, 200, cors);
     }
 
     // 3. SePay Bank Transfer Webhook (Authoritative Ed25519 Issuance)

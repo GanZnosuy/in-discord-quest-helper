@@ -3,23 +3,32 @@ main = "src/index.js"
 compatibility_date = "2026-01-01"
 
 [vars]
-# Replace with your real bank info before running `npx wrangler deploy`
+# Payment mode: "zalopay_manual" (default) | "sepay"
+PAYMENT_MODE = "zalopay_manual"
+
+# ZaloPay personal info (used when PAYMENT_MODE = "zalopay_manual")
+# Upload your ZaloPay QR screenshot to GitHub/Imgur and paste the HTTPS link below:
+ZALOPAY_QR_URL = ""
+ZALOPAY_PHONE = "0000000000"
+ZALOPAY_OWNER = "CHU TAI KHOAN ZALOPAY"
+
+# Optional bank/VietQR info (used when PAYMENT_MODE = "sepay" or if you also accept bank transfers)
 BANK_CODE = "MB"
 BANK_ACCOUNT = "0000000000"
 BANK_OWNER = "NGUYEN VAN A"
+
 ALLOWED_ORIGIN = "https://ganznosuy.github.io"
 RESEND_FROM = "Discord Quest Helper <noreply@yourdomain.com>"
 
 # Create KV namespace: npx wrangler kv namespace create ORDERS
-# Then paste the returned id below:
 [[kv_namespaces]]
 binding = "ORDERS"
 id = "REPLACE_WITH_KV_NAMESPACE_ID"
 
 # Store these strictly as Cloudflare Secrets (NEVER commit secrets):
 #   npx wrangler secret put ED25519_PRIV_PKCS8_PEM
-#   npx wrangler secret put SEPAY_WEBHOOK_TOKEN
 #   npx wrangler secret put ADMIN_API_KEY
 # Optional:
-#   npx wrangler secret put RESEND_API_KEY
 #   npx wrangler secret put ADMIN_DISCORD_WEBHOOK
+#   npx wrangler secret put RESEND_API_KEY
+#   npx wrangler secret put SEPAY_WEBHOOK_TOKEN

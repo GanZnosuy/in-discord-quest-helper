@@ -29,6 +29,7 @@ function createMockKV() {
 function makeEnv(overrides = {}) {
   return {
     ORDERS: createMockKV(),
+    PAYMENT_MODE: 'sepay',
     BANK_CODE: 'MB',
     BANK_ACCOUNT: '1234567890',
     BANK_OWNER: 'TEST OWNER',
@@ -162,4 +163,59 @@ test('admin manual issue rejects missing auth and signs valid timed key when aut
   const data = await okRes.json();
   assert.equal(data.ok, true);
   assert.ok(data.exp > Math.floor(Date.now() / 1000) + 29 * 86400);
+});
+
+test('ZaloPay personal flow: create -> buyer notify-paid -> admin approve -> Ed25519 key delivered', async () => {
+  const env = makeEnv({
+    PAYMENT_MODE: 'zalopay_manual',
+    ZALOPAY_QR_URL: 'https://example.com/my-zalopay-qr.png',
+    ZALOPAY_PHONE: '0900000000',
+    ZALOPAY_OWNER: 'TEST ZALO OWNER',
+  });
+
+  const cRes = await worker.fetch(
+    req('/order/create', { method: 'POST', body: { hwid: 'IDQH-2233-4455-6677', plan: 'PRO_90D' } }),
+    env
+  );
+  assert.equal(cRes.status, 200);
+  const order = await cRes.json();
+  assert.equal(order.paymentMode, 'zalopay_manual');
+  assert.equal(order.qrUrl, 'https://example.com/my-zalopay-qr.png');
+  assert.equal(order.amount, 69000);
+
+  const nRes = await worker.fetch(
+    req('/order/notify-paid', { method: 'POST', body: { orderCode: order.orderCode, note: 'ZaloPay tx 9981' } }),
+    env
+  );
+  assert.equal(nRes.status, 200);
+  assert.equal((await nRes.json()).status, 'WAITING_CONFIRM');
+
+  // Unauthorized approval must fail
+  const badApprove = await worker.fetch(
+    req('/admin/approve', { method: 'POST', body: { orderCode: order.orderCode } }),
+    env
+  );
+  assert.equal(badApprove.status, 401);
+
+  // Authorized approval signs & delivers key
+  const okApprove = await worker.fetch(
+    req('/admin/approve', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer admin-secret-999' },
+      body: { orderCode: order.orderCode },
+    }),
+    env
+  );
+  assert.equal(okApprove.status, 200);
+  const approved = await okApprove.json();
+  assert.equal(approved.status, 'PAID');
+
+  const pollRes = await worker.fetch(req(`/order/status?code=${order.orderCode}`), env);
+  const poll = await pollRes.json();
+  assert.equal(poll.status, 'PAID');
+  assert.equal(poll.licenseKey, approved.licenseKey);
+
+  const parts = poll.licenseKey.split('.');
+  const sigOk = crypto.verify(null, Buffer.from(`IDQH1.${parts[1]}`), TEST_PUB, Buffer.from(parts[2], 'base64url'));
+  assert.equal(sigOk, true);
 });
