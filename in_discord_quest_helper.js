@@ -2699,6 +2699,8 @@
       hwidRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;color:#cbd5e1;';
       const hwidTxt = document.createElement('span');
       hwidTxt.textContent = `HWID: ${state.sec.hwid} • Trạng thái: ${isProActive() ? 'PRO (' + state.sec.plan + ')' : 'FREE'}`;
+      const btnGroup = document.createElement('div');
+      btnGroup.style.cssText = 'display:flex;gap:5px;';
       const copyHwidBtn = document.createElement('button');
       copyHwidBtn.className = 'agy-qh-btn';
       copyHwidBtn.style.cssText = 'padding:2px 7px;font-size:10px;';
@@ -2706,7 +2708,17 @@
       copyHwidBtn.addEventListener('click', () => {
         try { navigator.clipboard.writeText(state.sec.hwid); copyHwidBtn.textContent = 'Đã copy ✓'; } catch (_) {}
       });
-      hwidRow.append(hwidTxt, copyHwidBtn);
+      const googleLinkBtn = document.createElement('button');
+      googleLinkBtn.className = 'agy-qh-btn';
+      googleLinkBtn.style.cssText = 'padding:2px 7px;font-size:10px;';
+      googleLinkBtn.textContent = 'Đăng nhập Google';
+      googleLinkBtn.title = 'Mở trình duyệt để đăng nhập Google, xem đơn hàng và kích hoạt khóa Pro cho HWID này';
+      googleLinkBtn.addEventListener('click', () => {
+        const url = `https://ganznosuy.github.io/in-discord-quest-helper/?linkHwid=${encodeURIComponent(state.sec.hwid)}`;
+        try { window.open(url, '_blank', 'noopener'); } catch (_) {}
+      });
+      btnGroup.append(copyHwidBtn, googleLinkBtn);
+      hwidRow.append(hwidTxt, btnGroup);
       licBox.appendChild(hwidRow);
 
       if (!isProActive()) {

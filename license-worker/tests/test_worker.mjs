@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import worker from '../src/index.js';
+import { clearJwksCache } from '../src/firebase-auth.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HOOK_JS = fs.readFileSync(path.join(ROOT, 'discord_core_hook.js'), 'utf8');
@@ -288,4 +289,159 @@ test('super-long unique single-use voucher keys burn globally after EXACTLY 1 ac
     env
   );
   assert.equal(r2.status, 200);
+});
+
+test('Firebase Google Auth RS256: protects order create/status/history & records redeem uid', async () => {
+  const { publicKey: rsaPub, privateKey: rsaPriv } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwkPub = { ...rsaPub.export({ format: 'jwk' }), kid: 'test-kid-1', alg: 'RS256', use: 'sig' };
+  const projectId = 'idqh-test-proj';
+
+  function signJwt(payloadOverrides = {}, kid = 'test-kid-1') {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const header = { alg: 'RS256', typ: 'JWT', kid };
+    const payload = {
+      iss: `https://securetoken.google.com/${projectId}`,
+      aud: projectId,
+      sub: 'uid-alice',
+      email: 'alice@gmail.com',
+      email_verified: true,
+      name: 'Alice Nguyen',
+      iat: nowSec - 10,
+      exp: nowSec + 3600,
+      ...payloadOverrides,
+    };
+    const h = Buffer.from(JSON.stringify(header)).toString('base64url');
+    const p = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const s = crypto.sign('RSA-SHA256', Buffer.from(`${h}.${p}`), rsaPriv).toString('base64url');
+    return `${h}.${p}.${s}`;
+  }
+
+  const origFetch = globalThis.fetch;
+  clearJwksCache();
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('securetoken@system.gserviceaccount.com')) {
+      return new Response(JSON.stringify({ keys: [jwkPub] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' },
+      });
+    }
+    return origFetch(url, init);
+  };
+
+  try {
+    const env = makeEnv({
+      FIREBASE_PROJECT_ID: projectId,
+      REQUIRE_AUTH_FOR_ORDERS: 'true',
+      PAYMENT_MODE: 'zalopay_manual',
+    });
+
+    // 1. Unauthenticated create blocked (401)
+    const unauth = await worker.fetch(
+      req('/order/create', { method: 'POST', body: { hwid: 'IDQH-AAAA-BBBB-CCCC', plan: 'PRO_30D' } }),
+      env
+    );
+    assert.equal(unauth.status, 401);
+
+    // 2. Expired, wrong-aud, and unverified-email tokens rejected (401)
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const badOverrides of [
+      { exp: nowSec - 60 },
+      { aud: 'wrong-proj' },
+      { email_verified: false },
+    ]) {
+      const r = await worker.fetch(
+        req('/order/create', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${signJwt(badOverrides)}` },
+          body: { hwid: 'IDQH-AAAA-BBBB-CCCC', plan: 'PRO_30D' },
+        }),
+        env
+      );
+      assert.equal(r.status, 401);
+    }
+
+    // 3. Alice creates order (spoofed email in body is ignored in favor of Google token email)
+    const aliceToken = signJwt({ sub: 'uid-alice', email: 'alice@gmail.com' });
+    const bobToken = signJwt({ sub: 'uid-bob', email: 'bob@gmail.com' });
+    const cRes = await worker.fetch(
+      req('/order/create', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${aliceToken}` },
+        body: { hwid: 'IDQH-AAAA-BBBB-CCCC', plan: 'PRO_30D', email: 'spoof@evil.test' },
+      }),
+      env
+    );
+    assert.equal(cRes.status, 200);
+    const created = await cRes.json();
+    const stored = JSON.parse(await env.ORDERS.get(`order:${created.orderCode}`));
+    assert.equal(stored.ownerUid, 'uid-alice');
+    assert.equal(stored.email, 'alice@gmail.com');
+
+    // 4. Bob cannot peek at or notify Alice's order (403)
+    const bobPeek = await worker.fetch(
+      req(`/order/status?code=${created.orderCode}`, { headers: { Authorization: `Bearer ${bobToken}` } }),
+      env
+    );
+    assert.equal(bobPeek.status, 403);
+    const bobNotify = await worker.fetch(
+      req('/order/notify-paid', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${bobToken}` },
+        body: { orderCode: created.orderCode },
+      }),
+      env
+    );
+    assert.equal(bobNotify.status, 403);
+
+    // 5. Admin approves -> Alice sees PAID order + licenseKey via GET /me/orders; Bob sees empty list
+    const appRes = await worker.fetch(
+      req('/admin/approve', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-secret-999' },
+        body: { orderCode: created.orderCode },
+      }),
+      env
+    );
+    assert.equal(appRes.status, 200);
+
+    const aliceOrders = await (await worker.fetch(
+      req('/me/orders', { headers: { Authorization: `Bearer ${aliceToken}` } }),
+      env
+    )).json();
+    assert.equal(aliceOrders.ok, true);
+    assert.equal(aliceOrders.orders.length, 1);
+    assert.equal(aliceOrders.orders[0].status, 'PAID');
+    assert.ok(aliceOrders.orders[0].licenseKey.length >= 300);
+
+    const bobOrders = await (await worker.fetch(
+      req('/me/orders', { headers: { Authorization: `Bearer ${bobToken}` } }),
+      env
+    )).json();
+    assert.equal(bobOrders.orders.length, 0);
+
+    // 6. Optional Google token on /license/redeem records burnedByUid & burnedByEmail
+    const mintRes = await (await worker.fetch(
+      req('/admin/issue', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-secret-999' },
+        body: { hwid: 'ANY', days: 30 },
+      }),
+      env
+    )).json();
+    const redRes = await worker.fetch(
+      req('/license/redeem', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${bobToken}` },
+        body: { licenseKey: mintRes.licenseKey, hwid: 'IDQH-5555-6666-7777' },
+      }),
+      env
+    );
+    assert.equal(redRes.status, 200);
+    const burnRec = JSON.parse(await env.ORDERS.get(`redeem:jti:${mintRes.jti}`));
+    assert.equal(burnRec.burnedByUid, 'uid-bob');
+    assert.equal(burnRec.burnedByEmail, 'bob@gmail.com');
+  } finally {
+    globalThis.fetch = origFetch;
+    clearJwksCache();
+  }
 });

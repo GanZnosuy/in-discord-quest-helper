@@ -3,11 +3,19 @@
  * Zero external dependencies. Matches `tools/sign-license.mjs` and `discord_core_hook.js` byte-for-byte.
  *
  * Endpoints:
- *   POST /order/create         Create PENDING order, return dynamic VietQR image URL
- *   GET  /order/status?code=   Poll order status; reveals licenseKey ONLY once PAID
+ *   POST /order/create         Create PENDING order, return dynamic QR (bound to Firebase uid when enabled)
+ *   GET  /order/status?code=   Poll order status; reveals licenseKey ONLY to owner once PAID
+ *   GET  /me/orders            List authenticated Google user's orders & issued Pro keys
+ *   POST /license/redeem       Global single-use key redemption (records burnedByUid if signed in)
  *   POST /webhook/sepay        Verify SePay webhook, match amount & orderCode, sign Ed25519 key
  *   POST /admin/issue          Protected manual key issuer (gift / replacement HWID)
  */
+
+import {
+  extractBearerToken,
+  isFirebaseConfigured,
+  verifyFirebaseIdToken,
+} from './firebase-auth.js';
 
 const HWID_RE = /^IDQH-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/;
 const ORDER_CODE_RE = /^IDQH[0-9]{6}$/;
@@ -291,6 +299,41 @@ async function sendResendEmail(env, order) {
   } catch (_) {}
 }
 
+function isAuthRequired(env) {
+  if (!isFirebaseConfigured(env)) return false;
+  return String(env.REQUIRE_AUTH_FOR_ORDERS || 'true').trim().toLowerCase() !== 'false';
+}
+
+async function resolveFirebaseCaller(request, env) {
+  if (!isFirebaseConfigured(env)) {
+    return { configured: false, user: null, error: '' };
+  }
+  const token = extractBearerToken(request);
+  if (!token) {
+    return { configured: true, user: null, error: 'Vui lòng đăng nhập bằng tài khoản Google.' };
+  }
+  const check = await verifyFirebaseIdToken(token, String(env.FIREBASE_PROJECT_ID).trim());
+  if (!check.valid) {
+    return { configured: true, user: null, error: check.reason };
+  }
+  return { configured: true, user: check.user, error: '' };
+}
+
+async function recordUserOrderIndex(env, uid, orderCode) {
+  if (!env.ORDERS || !uid || !orderCode) return;
+  const idxKey = `userOrders:${uid}`;
+  let list = [];
+  try {
+    const raw = await env.ORDERS.get(idxKey);
+    if (raw) list = JSON.parse(raw);
+    if (!Array.isArray(list)) list = [];
+  } catch (_) {
+    list = [];
+  }
+  const next = [orderCode, ...list.filter((c) => c !== orderCode)].slice(0, 50);
+  await env.ORDERS.put(idxKey, JSON.stringify(next));
+}
+
 async function checkRateLimit(env, ip) {
   if (!env.ORDERS || !ip) return true;
   const bucket = Math.floor(Date.now() / (RATE_LIMIT_WINDOW_SEC * 1000));
@@ -316,7 +359,7 @@ export default {
       return jsonResponse({ ok: true, service: 'idqh-license-worker' }, 200, cors);
     }
 
-    // 1. Create PENDING Order & VietQR
+    // 1. Create PENDING Order & VietQR/ZaloPay
     if (pathname === '/order/create' && request.method === 'POST') {
       const ip = String(request.headers.get('CF-Connecting-IP') || 'unknown');
       const allowed = await checkRateLimit(env, ip);
@@ -324,12 +367,19 @@ export default {
         return jsonResponse({ ok: false, error: 'Quá nhiều yêu cầu, vui lòng thử lại sau 1 phút.' }, 429, cors);
       }
 
+      const auth = await resolveFirebaseCaller(request, env);
+      if (isAuthRequired(env) && !auth.user) {
+        return jsonResponse({ ok: false, error: auth.error || 'Vui lòng đăng nhập Google trước khi mua gói Pro.' }, 401, cors);
+      }
+
       const body = await readJsonSafe(request);
       if (!body) return jsonResponse({ ok: false, error: 'Dữ liệu JSON không hợp lệ.' }, 400, cors);
 
       const hwid = String(body.hwid || '').trim().toUpperCase();
       const planKey = String(body.plan || '').trim().toUpperCase();
-      const email = String(body.email || '').trim().toLowerCase();
+      const email = auth.user && auth.user.email
+        ? auth.user.email
+        : String(body.email || '').trim().toLowerCase();
 
       if (!HWID_RE.test(hwid)) {
         return jsonResponse({ ok: false, error: 'Mã HWID không hợp lệ (định dạng IDQH-XXXX-XXXX-XXXX).' }, 400, cors);
@@ -364,12 +414,17 @@ export default {
         days: plan.days,
         amount: plan.amount,
         email: email || '',
+        ownerUid: auth.user ? auth.user.uid : '',
+        ownerName: auth.user ? auth.user.name : '',
         createdAt: nowIso,
         paidAt: null,
         exp: 0,
         licenseKey: '',
       };
       await env.ORDERS.put(`order:${code}`, JSON.stringify(order), { expirationTtl: PENDING_TTL_SEC });
+      if (auth.user && auth.user.uid) {
+        await recordUserOrderIndex(env, auth.user.uid, code);
+      }
       const qrInfo = buildOrderQrInfo(env, plan.amount, code);
 
       return jsonResponse(
@@ -401,6 +456,17 @@ export default {
       const raw = await env.ORDERS.get(`order:${code}`);
       if (!raw) return jsonResponse({ ok: false, error: 'Không tìm thấy đơn hàng hoặc đơn đã hết hạn.' }, 404, cors);
       const order = JSON.parse(raw);
+
+      // Protect order status & licenseKey when order belongs to a Google account
+      if (order.ownerUid) {
+        const auth = await resolveFirebaseCaller(request, env);
+        if (!auth.user) {
+          return jsonResponse({ ok: false, error: auth.error || 'Vui lòng đăng nhập Google để xem đơn hàng này.' }, 401, cors);
+        }
+        if (auth.user.uid !== order.ownerUid) {
+          return jsonResponse({ ok: false, error: 'Bạn không có quyền xem đơn hàng của tài khoản khác.' }, 403, cors);
+        }
+      }
 
       if (order.status === 'PAID') {
         return jsonResponse(
@@ -436,6 +502,54 @@ export default {
       );
     }
 
+    // 2a. Authenticated user's order & key history
+    if (pathname === '/me/orders' && request.method === 'GET') {
+      if (!isFirebaseConfigured(env)) {
+        return jsonResponse({ ok: false, error: 'Firebase Auth chưa được cấu hình trên máy chủ.' }, 503, cors);
+      }
+      const auth = await resolveFirebaseCaller(request, env);
+      if (!auth.user) {
+        return jsonResponse({ ok: false, error: auth.error || 'Unauthorized' }, 401, cors);
+      }
+      let codes = [];
+      try {
+        const idxRaw = await env.ORDERS.get(`userOrders:${auth.user.uid}`);
+        if (idxRaw) codes = JSON.parse(idxRaw);
+        if (!Array.isArray(codes)) codes = [];
+      } catch (_) {
+        codes = [];
+      }
+      const orders = [];
+      for (const code of codes) {
+        const raw = await env.ORDERS.get(`order:${code}`);
+        if (!raw) continue;
+        const o = JSON.parse(raw);
+        if (o.ownerUid && o.ownerUid !== auth.user.uid) continue;
+        orders.push({
+          orderCode: o.code,
+          status: o.status,
+          plan: o.plan,
+          planLabel: o.planLabel,
+          amount: o.amount,
+          hwid: o.hwid,
+          exp: o.exp || 0,
+          createdAt: o.createdAt,
+          paidAt: o.paidAt || null,
+          licenseKey: o.status === 'PAID' ? o.licenseKey : '',
+        });
+      }
+      return jsonResponse(
+        {
+          ok: true,
+          uid: auth.user.uid,
+          email: auth.user.email,
+          orders,
+        },
+        200,
+        cors
+      );
+    }
+
     // 2b. Buyer reports ZaloPay transfer sent -> pings Admin Discord Webhook
     if (pathname === '/order/notify-paid' && request.method === 'POST') {
       const ip = String(request.headers.get('CF-Connecting-IP') || 'unknown');
@@ -453,6 +567,15 @@ export default {
       const raw = await env.ORDERS.get(`order:${code}`);
       if (!raw) return jsonResponse({ ok: false, error: 'Không tìm thấy đơn hàng.' }, 404, cors);
       const order = JSON.parse(raw);
+      if (order.ownerUid) {
+        const auth = await resolveFirebaseCaller(request, env);
+        if (!auth.user) {
+          return jsonResponse({ ok: false, error: auth.error || 'Vui lòng đăng nhập Google.' }, 401, cors);
+        }
+        if (auth.user.uid !== order.ownerUid) {
+          return jsonResponse({ ok: false, error: 'Bạn không có quyền thao tác đơn hàng này.' }, 403, cors);
+        }
+      }
       if (order.status === 'PAID') {
         return jsonResponse({ ok: true, status: 'PAID', orderCode: code, licenseKey: order.licenseKey }, 200, cors);
       }
@@ -600,10 +723,23 @@ export default {
         );
       }
 
+      // Optional Google account binding on redeem for audit / HWID support
+      let redeemedBy = null;
+      if (isFirebaseConfigured(env) && extractBearerToken(request)) {
+        const auth = await resolveFirebaseCaller(request, env);
+        if (auth.user) redeemedBy = auth.user;
+      }
+
       // Record permanent burn (no TTL)
       await env.ORDERS.put(
         burnKey,
-        JSON.stringify({ hwid, plan: p.plan, burnedAt: new Date().toISOString() })
+        JSON.stringify({
+          hwid,
+          plan: p.plan,
+          burnedAt: new Date().toISOString(),
+          burnedByUid: redeemedBy ? redeemedBy.uid : '',
+          burnedByEmail: redeemedBy ? redeemedBy.email : '',
+        })
       );
 
       // Issue final device-bound Pro certificate for offline use on this HWID

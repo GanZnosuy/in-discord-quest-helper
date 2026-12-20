@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    // Hồ sơ người dùng: chỉ đọc của mình, chỉ sửa displayName/photoURL/lastLoginAt.
+    // Không cho phép client tự ghi danh sách hwids.
+    match /users/{uid} {
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && !('hwids' in request.resource.data);
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['displayName', 'photoURL', 'lastLoginAt']);
+      allow delete: if false;
+    }
+
+    // Đơn hàng: chỉ chủ đơn được ĐỌC. Client TUYỆT ĐỐI không được tạo/sửa/xóa.
+    // Mọi thao tác ghi đơn và cấp khóa Ed25519 đi qua Cloudflare Worker.
+    match /orders/{orderCode} {
+      allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Nhật ký đốt khóa 1 lần: khóa kín với client.
+    match /redemptions/{jti} {
+      allow read, write: if false;
+    }
+
+    // Mặc định từ chối mọi collection khác.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

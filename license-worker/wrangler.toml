@@ -20,6 +20,11 @@ BANK_OWNER = "NGUYEN VAN A"
 # Public Ed25519 SPKI key (safe to keep in wrangler.toml — verify-only!)
 ED25519_PUB_SPKI_B64 = "MCowBQYDK2VwAyEAKXnseICS2jXP4JUV6RkTTwKfcC75B8tzi9Uog/KpoB0="
 
+# Firebase Authentication (Google Sign-In, Spark Free 0đ)
+# Set your Firebase Project ID below to require Google Sign-In & protect order status/history.
+FIREBASE_PROJECT_ID = "REPLACE_WITH_FIREBASE_PROJECT_ID"
+REQUIRE_AUTH_FOR_ORDERS = "true"
+
 ALLOWED_ORIGIN = "https://ganznosuy.github.io"
 RESEND_FROM = "Discord Quest Helper <noreply@yourdomain.com>"
 

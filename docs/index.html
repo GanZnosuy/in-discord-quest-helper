@@ -87,7 +87,28 @@
     .nav-links { display: flex; align-items: center; gap: 22px; font-size: 13.5px; color: var(--sub); }
     .nav-links a { text-decoration: none; transition: color .15s; }
     .nav-links a:hover { color: var(--text); }
-    @media (max-width: 820px) { .nav-links { display: none; } }
+    .nav-actions { display: flex; align-items: center; gap: 8px; }
+    .auth-pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 4px 10px 4px 4px; border-radius: 999px;
+      background: rgba(255,255,255,0.06); border: 1px solid var(--line-hi);
+      color: var(--text); font-size: 12.5px; font-weight: 700; cursor: pointer;
+    }
+    .auth-pill img { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; }
+    .auth-pill span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .acc-tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+    .acc-tab {
+      flex: 1; padding: 7px 10px; border-radius: 9px; font-size: 12.5px; font-weight: 700;
+      border: 1px solid var(--line); background: rgba(255,255,255,0.03); color: var(--sub); cursor: pointer;
+    }
+    .acc-tab.active { background: rgba(88,101,242,0.22); border-color: rgba(88,101,242,0.55); color: #fff; }
+    .order-item {
+      background: #0c0d13; border: 1px solid var(--line); border-radius: 12px;
+      padding: 10px 12px; display: grid; gap: 6px; font-size: 12.5px;
+    }
+    .badge-paid { background: rgba(16,185,129,0.2); color: #6ee7b7; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge-wait { background: rgba(250,204,21,0.18); color: #fde68a; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    @media (max-width: 820px) { .nav-links { display: none; } .auth-pill span { display: none; } .auth-pill { padding: 4px; } }
 
     /* Buttons */
     .btn {
@@ -596,7 +617,14 @@
         <a href="#license">Giấy phép</a>
         <a href="#faq">FAQ</a>
       </nav>
-      <a class="btn btn-primary btn-sm" href="#install">Tải ngay</a>
+      <div class="nav-actions">
+        <button class="btn btn-ghost btn-sm" type="button" id="auth-btn">Đăng nhập Google</button>
+        <button class="auth-pill" type="button" id="auth-user-btn" style="display:none" title="Quản lý tài khoản & đơn hàng">
+          <img id="auth-avatar" alt="Ảnh đại diện Google" referrerpolicy="no-referrer" />
+          <span id="auth-name">Tài khoản</span>
+        </button>
+        <a class="btn btn-primary btn-sm" href="#install">Tải ngay</a>
+      </div>
     </div>
   </header>
 
@@ -1078,6 +1106,10 @@
       <!-- Step 1: Select plan & enter HWID -->
       <div id="co-step-form">
         <p>Mỗi khóa Pro gắn riêng với <b>1 thiết bị</b>. Mở Discord Desktop → nhấn <b>Ctrl + Shift + Q</b> → bấm biểu tượng chìa khóa để lấy mã thiết bị.</p>
+        <div id="co-auth-gate" style="display:none;background:rgba(88,101,242,0.12);border:1px solid rgba(88,101,242,0.35);border-radius:12px;padding:10px 12px;margin:10px 0;font-size:12.5px;text-align:center">
+          <div style="margin-bottom:8px;color:#dbeafe">Đăng nhập bằng tài khoản Google để bảo vệ đơn hàng và xem lại khóa Pro bất kỳ lúc nào.</div>
+          <button class="btn btn-primary btn-sm" type="button" id="co-google-btn" style="width:100%">Tiếp tục với Google</button>
+        </div>
         <div style="display:grid;gap:10px;margin:12px 0 14px">
           <label style="display:grid;gap:4px;font-size:12.5px;color:var(--sub)">
             Gói bản quyền
@@ -1137,6 +1169,60 @@
     </div>
   </div>
 
+  <!-- Google Account Modal (Order History & Single-Use Key Activation) -->
+  <div class="modal-bg" id="account-modal" role="dialog" aria-modal="true" aria-labelledby="acc-title">
+    <div class="modal">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:8px">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0">
+          <img id="acc-avatar" alt="" referrerpolicy="no-referrer" style="width:34px;height:34px;border-radius:50%;object-fit:cover;border:1px solid var(--line-hi);display:none" />
+          <div style="min-width:0">
+            <h3 id="acc-title" style="margin:0;font-size:16px">Tài khoản Google</h3>
+            <div id="acc-email" style="font-size:12px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Chưa đăng nhập</div>
+          </div>
+        </div>
+        <button class="btn btn-ghost btn-sm" type="button" id="close-acc-modal" aria-label="Đóng">✕</button>
+      </div>
+
+      <div id="acc-signed-out" style="text-align:center;padding:10px 0">
+        <p style="color:var(--sub);font-size:13.5px;margin:0 0 12px">Đăng nhập Google để lưu lịch sử đơn hàng, lấy lại khóa Pro khi đổi máy và gắn thiết bị nhanh hơn.</p>
+        <button class="btn btn-primary btn-sm" type="button" id="acc-google-btn" style="width:100%">Đăng nhập bằng Google</button>
+        <div id="acc-cfg-msg" style="display:none;color:#fde68a;font-size:12px;margin-top:10px"></div>
+      </div>
+
+      <div id="acc-signed-in" style="display:none">
+        <div class="acc-tabs">
+          <button class="acc-tab active" type="button" data-acc-tab="orders">Đơn hàng của tôi</button>
+          <button class="acc-tab" type="button" data-acc-tab="activate">Kích hoạt key 1 lần</button>
+        </div>
+
+        <div id="acc-pane-orders">
+          <div id="acc-orders-list" style="display:grid;gap:8px;max-height:280px;overflow-y:auto;margin-bottom:10px"></div>
+          <div style="display:flex;justify-content:space-between;gap:8px">
+            <button class="btn btn-ghost btn-sm" type="button" id="acc-refresh-orders">Làm mới</button>
+            <button class="btn btn-ghost btn-sm" type="button" id="acc-signout-btn">Đăng xuất</button>
+          </div>
+        </div>
+
+        <div id="acc-pane-activate" style="display:none">
+          <p style="font-size:12.5px;color:var(--sub);margin:0 0 8px">Mỗi khóa Pro chỉ kích hoạt đúng <b>1 lần duy nhất</b> và khóa cứng theo thiết bị đầu tiên kích hoạt.</p>
+          <div style="display:grid;gap:8px;margin-bottom:10px">
+            <input id="act-hwid" type="text" placeholder="Mã thiết bị (IDQH-XXXX-XXXX-XXXX)" autocomplete="off"
+              style="background:#0c0d13;border:1px solid var(--line-hi);border-radius:10px;padding:9px 11px;color:var(--text);font-size:13px" />
+            <textarea id="act-key" rows="3" placeholder="Dán khóa Pro dùng 1 lần tại đây..."
+              style="background:#0c0d13;border:1px solid var(--line-hi);border-radius:10px;padding:9px 11px;color:var(--text);font-size:12px;font-family:ui-monospace,monospace;resize:vertical"></textarea>
+          </div>
+          <div id="act-msg" style="display:none;font-size:12.5px;margin-bottom:8px"></div>
+          <div id="act-cert-wrap" style="display:none;margin-bottom:10px">
+            <div class="codebox" style="margin-bottom:6px;max-height:90px;overflow-y:auto"><span id="act-cert"></span></div>
+            <button class="btn btn-emerald btn-sm" type="button" id="act-copy-cert" style="width:100%">Sao chép chứng chỉ đã khóa thiết bị</button>
+          </div>
+          <button class="btn btn-primary btn-sm" type="button" id="act-submit" style="width:100%">Kích hoạt &amp; khóa theo thiết bị này</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./firebase-config.js"></script>
   <script>
     function copyById(id, btn) {
       const txt = document.getElementById(id).textContent.trim();
@@ -1331,8 +1417,258 @@
       });
     });
 
-    // Pro Checkout Modal (VietQR auto-poll when PAYMENT_API_BASE is configured; clean manual fallback otherwise)
-    const PAYMENT_API_BASE = ''; // Set to your deployed Worker URL, e.g. 'https://idqh-license-worker.<name>.workers.dev'
+    // Pro Checkout Modal + Firebase Google Auth (configured via docs/firebase-config.js)
+    const PAYMENT_API_BASE = String(window.IDQH_PAYMENT_API_BASE || '').trim();
+    const FB_CFG = window.IDQH_FIREBASE_CONFIG || {};
+    const FB_ENABLED = Boolean(FB_CFG.apiKey && FB_CFG.projectId);
+
+    let fbAuth = null;
+    let fbMod = null;
+    let currentUser = null;
+
+    const authBtn = document.getElementById('auth-btn');
+    const authUserBtn = document.getElementById('auth-user-btn');
+    const accModal = document.getElementById('account-modal');
+    const coAuthGate = document.getElementById('co-auth-gate');
+    const coEmailEl = document.getElementById('co-email');
+
+    function updateAuthUI() {
+      if (currentUser) {
+        authBtn.style.display = 'none';
+        authUserBtn.style.display = 'inline-flex';
+        document.getElementById('auth-avatar').src = currentUser.photoURL || '';
+        document.getElementById('auth-name').textContent = currentUser.displayName || currentUser.email || 'Tài khoản';
+        document.getElementById('acc-signed-out').style.display = 'none';
+        document.getElementById('acc-signed-in').style.display = 'block';
+        const accAv = document.getElementById('acc-avatar');
+        if (currentUser.photoURL) { accAv.src = currentUser.photoURL; accAv.style.display = 'block'; }
+        else accAv.style.display = 'none';
+        document.getElementById('acc-title').textContent = currentUser.displayName || 'Tài khoản Google';
+        document.getElementById('acc-email').textContent = currentUser.email || '';
+        coAuthGate.style.display = 'none';
+        if (currentUser.email) { coEmailEl.value = currentUser.email; coEmailEl.readOnly = true; }
+      } else {
+        authBtn.style.display = 'inline-flex';
+        authUserBtn.style.display = 'none';
+        document.getElementById('acc-signed-out').style.display = 'block';
+        document.getElementById('acc-signed-in').style.display = 'none';
+        document.getElementById('acc-avatar').style.display = 'none';
+        document.getElementById('acc-title').textContent = 'Tài khoản Google';
+        document.getElementById('acc-email').textContent = 'Chưa đăng nhập';
+        coAuthGate.style.display = FB_ENABLED ? 'block' : 'none';
+        coEmailEl.readOnly = false;
+      }
+    }
+
+    async function ensureFirebaseLoaded() {
+      if (!FB_ENABLED) return null;
+      if (fbAuth) return fbAuth;
+      const [appMod, authMod] = await Promise.all([
+        import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js'),
+        import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js'),
+      ]);
+      const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(FB_CFG);
+      fbAuth = authMod.getAuth(app);
+      fbMod = authMod;
+      authMod.onAuthStateChanged(fbAuth, (user) => {
+        currentUser = user || null;
+        updateAuthUI();
+      });
+      return fbAuth;
+    }
+
+    async function getAuthHeaders(extra = {}) {
+      const headers = { ...extra };
+      if (currentUser && typeof currentUser.getIdToken === 'function') {
+        try {
+          const token = await currentUser.getIdToken();
+          if (token) headers.Authorization = `Bearer ${token}`;
+        } catch (_) {}
+      }
+      return headers;
+    }
+
+    async function signInWithGoogle() {
+      const msgEl = document.getElementById('acc-cfg-msg');
+      if (!FB_ENABLED) {
+        accModal.classList.add('open');
+        msgEl.textContent = 'Đăng nhập Google đang chờ gắn cấu hình Firebase (docs/firebase-config.js).';
+        msgEl.style.display = 'block';
+        return false;
+      }
+      try {
+        await ensureFirebaseLoaded();
+        const provider = new fbMod.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        await fbMod.signInWithPopup(fbAuth, provider);
+        msgEl.style.display = 'none';
+        return true;
+      } catch (e) {
+        if (e && e.code === 'auth/popup-blocked') {
+          try { await fbMod.signInWithRedirect(fbAuth, new fbMod.GoogleAuthProvider()); } catch (_) {}
+        }
+        msgEl.textContent = 'Không đăng nhập được Google. Vui lòng thử lại.';
+        msgEl.style.display = 'block';
+        return false;
+      }
+    }
+
+    async function loadMyOrders() {
+      const listEl = document.getElementById('acc-orders-list');
+      listEl.innerHTML = '';
+      if (!currentUser) return;
+      if (!PAYMENT_API_BASE) {
+        const p = document.createElement('div');
+        p.style.cssText = 'color:var(--sub);font-size:12.5px;text-align:center;padding:12px 0';
+        p.textContent = 'Máy chủ đơn hàng chưa được gắn URL.';
+        listEl.appendChild(p);
+        return;
+      }
+      const loading = document.createElement('div');
+      loading.style.cssText = 'color:var(--sub);font-size:12.5px;text-align:center;padding:10px 0';
+      loading.textContent = 'Đang tải đơn hàng...';
+      listEl.appendChild(loading);
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`${PAYMENT_API_BASE.replace(/\/+$/, '')}/me/orders`, { headers });
+        const data = await res.json();
+        listEl.innerHTML = '';
+        if (!res.ok || !data.ok) {
+          const e = document.createElement('div');
+          e.style.cssText = 'color:#fca5a5;font-size:12.5px';
+          e.textContent = data.error || 'Không tải được lịch sử đơn hàng.';
+          listEl.appendChild(e);
+          return;
+        }
+        if (!data.orders || data.orders.length === 0) {
+          const empty = document.createElement('div');
+          empty.style.cssText = 'color:var(--sub);font-size:12.5px;text-align:center;padding:12px 0';
+          empty.textContent = 'Bạn chưa có đơn hàng Pro nào.';
+          listEl.appendChild(empty);
+          return;
+        }
+        for (const o of data.orders) {
+          const card = document.createElement('div');
+          card.className = 'order-item';
+          const top = document.createElement('div');
+          top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:6px';
+          const title = document.createElement('b');
+          title.textContent = `${o.orderCode} • ${o.planLabel || o.plan}`;
+          const badge = document.createElement('span');
+          badge.className = o.status === 'PAID' ? 'badge-paid' : 'badge-wait';
+          badge.textContent = o.status === 'PAID' ? 'Đã thanh toán' : o.status === 'WAITING_CONFIRM' ? 'Chờ duyệt' : 'Chờ chuyển';
+          top.append(title, badge);
+          const meta = document.createElement('div');
+          meta.style.cssText = 'color:var(--sub);font-size:11.5px';
+          meta.textContent = `Thiết bị: ${o.hwid} • ${Number(o.amount || 0).toLocaleString('vi-VN')}đ`;
+          card.append(top, meta);
+          if (o.status === 'PAID' && o.licenseKey) {
+            const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.className = 'btn btn-emerald btn-sm';
+            copyBtn.textContent = 'Sao chép khóa Pro';
+            copyBtn.addEventListener('click', () => {
+              navigator.clipboard.writeText(o.licenseKey).then(() => {
+                copyBtn.textContent = 'Đã copy ✓';
+                setTimeout(() => (copyBtn.textContent = 'Sao chép khóa Pro'), 1500);
+              });
+            });
+            card.appendChild(copyBtn);
+          }
+          listEl.appendChild(card);
+        }
+      } catch (_) {
+        listEl.innerHTML = '<div style="color:#fca5a5;font-size:12.5px">Lỗi kết nối máy chủ đơn hàng.</div>';
+      }
+    }
+
+    authBtn.addEventListener('click', async () => {
+      if (FB_ENABLED) await signInWithGoogle();
+      else {
+        accModal.classList.add('open');
+        const msgEl = document.getElementById('acc-cfg-msg');
+        msgEl.textContent = 'Đăng nhập Google đang chờ gắn cấu hình Firebase (docs/firebase-config.js).';
+        msgEl.style.display = 'block';
+      }
+    });
+    authUserBtn.addEventListener('click', () => { accModal.classList.add('open'); loadMyOrders(); });
+    document.getElementById('acc-google-btn').addEventListener('click', signInWithGoogle);
+    document.getElementById('co-google-btn').addEventListener('click', signInWithGoogle);
+    document.getElementById('close-acc-modal').addEventListener('click', () => accModal.classList.remove('open'));
+    accModal.addEventListener('click', (e) => { if (e.target === accModal) accModal.classList.remove('open'); });
+    document.getElementById('acc-refresh-orders').addEventListener('click', loadMyOrders);
+    document.getElementById('acc-signout-btn').addEventListener('click', async () => {
+      if (fbAuth && fbMod) await fbMod.signOut(fbAuth);
+      accModal.classList.remove('open');
+    });
+
+    document.querySelectorAll('[data-acc-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-acc-tab]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const t = btn.dataset.accTab;
+        document.getElementById('acc-pane-orders').style.display = t === 'orders' ? 'block' : 'none';
+        document.getElementById('acc-pane-activate').style.display = t === 'activate' ? 'block' : 'none';
+        if (t === 'orders') loadMyOrders();
+      });
+    });
+
+    document.getElementById('act-submit').addEventListener('click', async () => {
+      const hwid = document.getElementById('act-hwid').value.trim().toUpperCase();
+      const key = document.getElementById('act-key').value.trim();
+      const msg = document.getElementById('act-msg');
+      const certWrap = document.getElementById('act-cert-wrap');
+      certWrap.style.display = 'none';
+      if (!/^IDQH-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(hwid)) {
+        msg.style.color = '#fca5a5'; msg.style.display = 'block';
+        msg.textContent = 'Mã thiết bị phải đúng định dạng IDQH-XXXX-XXXX-XXXX.';
+        return;
+      }
+      if (!key) {
+        msg.style.color = '#fca5a5'; msg.style.display = 'block';
+        msg.textContent = 'Vui lòng dán khóa Pro dùng 1 lần.';
+        return;
+      }
+      if (!PAYMENT_API_BASE) {
+        msg.style.color = '#fde68a'; msg.style.display = 'block';
+        msg.textContent = 'Máy chủ kích hoạt chưa được cấu hình URL.';
+        return;
+      }
+      try {
+        const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
+        const r = await fetch(`${PAYMENT_API_BASE.replace(/\/+$/, '')}/license/redeem`, {
+          method: 'POST', headers, body: JSON.stringify({ licenseKey: key, hwid }),
+        });
+        const d = await r.json();
+        if (!r.ok || !d.ok) {
+          msg.style.color = '#fca5a5'; msg.style.display = 'block';
+          msg.textContent = d.error || 'Không kích hoạt được khóa này.';
+          return;
+        }
+        msg.style.color = '#6ee7b7'; msg.style.display = 'block';
+        msg.textContent = 'Kích hoạt thành công! Sao chép chứng chỉ bên dưới và dán vào Discord Desktop.';
+        document.getElementById('act-cert').textContent = d.activatedCert;
+        certWrap.style.display = 'block';
+      } catch (_) {
+        msg.style.color = '#fca5a5'; msg.style.display = 'block';
+        msg.textContent = 'Không kết nối được máy chủ kích hoạt.';
+      }
+    });
+    document.getElementById('act-copy-cert').addEventListener('click', (e) => copyById('act-cert', e.target));
+
+    // Auto-fill HWID when opened from Discord Desktop via ?linkHwid=
+    const linkHwidParam = new URLSearchParams(location.search).get('linkHwid') || '';
+    if (/^IDQH-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/i.test(linkHwidParam.trim())) {
+      const cleanHwid = linkHwidParam.trim().toUpperCase();
+      document.getElementById('co-hwid').value = cleanHwid;
+      document.getElementById('act-hwid').value = cleanHwid;
+    }
+
+    if (FB_ENABLED) {
+      ensureFirebaseLoaded().catch(() => {});
+    }
+    updateAuthUI();
+
     const modal = document.getElementById('pro-modal');
     const stepForm = document.getElementById('co-step-form');
     const stepQr = document.getElementById('co-step-qr');
@@ -1378,13 +1714,18 @@
         showErr('Thanh toán tự động đang được cấu hình. Đã sao chép mã thiết bị — vui lòng bấm "Nhận key thủ công" để liên hệ tác giả.');
         return;
       }
+      if (FB_ENABLED && !currentUser) {
+        showErr('Vui lòng bấm "Tiếp tục với Google" phía trên trước khi tạo đơn thanh toán.');
+        return;
+      }
       const btn = document.getElementById('co-submit');
       btn.disabled = true;
       btn.textContent = 'Đang tạo mã QR...';
       try {
+        const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
         const res = await fetch(`${PAYMENT_API_BASE.replace(/\/+$/, '')}/order/create`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({ hwid, plan, email }),
         });
         const data = await res.json();
@@ -1412,7 +1753,8 @@
         stopPoll();
         pollTimer = setInterval(async () => {
           try {
-            const sr = await fetch(`${PAYMENT_API_BASE.replace(/\/+$/, '')}/order/status?code=${encodeURIComponent(data.orderCode)}`);
+            const pHeaders = await getAuthHeaders();
+            const sr = await fetch(`${PAYMENT_API_BASE.replace(/\/+$/, '')}/order/status?code=${encodeURIComponent(data.orderCode)}`, { headers: pHeaders });
             if (!sr.ok) return;
             const st = await sr.json();
             if (st.status === 'WAITING_CONFIRM') {
@@ -1440,9 +1782,10 @@
       nb.disabled = true;
       nb.textContent = 'Đang gửi thông báo...';
       try {
+        const nHeaders = await getAuthHeaders({ 'Content-Type': 'application/json' });
         const r = await fetch(`${PAYMENT_API_BASE.replace(/\/+$/, '')}/order/notify-paid`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: nHeaders,
           body: JSON.stringify({ orderCode: code, note: document.getElementById('co-note').value.trim() }),
         });
         if (r.ok) {
