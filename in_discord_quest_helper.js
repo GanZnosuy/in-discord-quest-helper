@@ -2711,15 +2711,42 @@
       const googleLinkBtn = document.createElement('button');
       googleLinkBtn.className = 'agy-qh-btn';
       googleLinkBtn.style.cssText = 'padding:2px 7px;font-size:10px;';
-      googleLinkBtn.textContent = 'Đăng nhập Google';
-      googleLinkBtn.title = 'Mở trình duyệt để đăng nhập Google, xem đơn hàng và kích hoạt khóa Pro cho HWID này';
+      googleLinkBtn.textContent = state.sec.googleProfile ? 'Đổi Google' : 'Đăng nhập Google';
+      googleLinkBtn.title = 'Mở trình duyệt để đăng nhập Google và tự đồng bộ tên/avatar về Discord Desktop';
       googleLinkBtn.addEventListener('click', () => {
-        const url = `https://ganznosuy.github.io/in-discord-quest-helper/?linkHwid=${encodeURIComponent(state.sec.hwid)}`;
-        try { window.open(url, '_blank', 'noopener'); } catch (_) {}
+        startGoogleLinkFlow().catch(() => {});
       });
       btnGroup.append(copyHwidBtn, googleLinkBtn);
       hwidRow.append(hwidTxt, btnGroup);
       licBox.appendChild(hwidRow);
+
+      if (state.sec.googleProfile) {
+        const gp = state.sec.googleProfile;
+        const gpRow = document.createElement('div');
+        gpRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 7px;border-radius:8px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.3);';
+        const gpLeft = document.createElement('div');
+        gpLeft.style.cssText = 'display:flex;align-items:center;gap:6px;min-width:0;color:#d1fae5;font-size:10.5px;font-weight:600;';
+        if (gp.picture) {
+          const av = document.createElement('img');
+          av.src = gp.picture;
+          av.referrerPolicy = 'no-referrer';
+          av.style.cssText = 'width:16px;height:16px;border-radius:50%;object-fit:cover;flex-shrink:0;';
+          gpLeft.appendChild(av);
+        }
+        const gpTxt = document.createElement('span');
+        gpTxt.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        gpTxt.textContent = `${gp.name}${gp.email ? ' • ' + gp.email : ''}`;
+        gpLeft.appendChild(gpTxt);
+        const unBtn = document.createElement('button');
+        unBtn.className = 'agy-qh-btn';
+        unBtn.style.cssText = 'padding:1px 6px;font-size:9.5px;';
+        unBtn.textContent = 'Đăng xuất';
+        unBtn.addEventListener('click', () => {
+          unlinkGoogleAccount().catch(() => {});
+        });
+        gpRow.append(gpLeft, unBtn);
+        licBox.appendChild(gpRow);
+      }
 
       if (!isProActive()) {
         const inpRow = document.createElement('div');
@@ -3169,9 +3196,75 @@
     if (typeof snap.dailyCount === 'number') {
       state.sec.dailyCount = Math.max(state.sec.dailyCount, Math.floor(snap.dailyCount));
     }
+    state.sec.googleProfile = snap.googleProfile && typeof snap.googleProfile === 'object' ? snap.googleProfile : null;
     if (state.sec.locked && isEngineBusy()) {
       stopAllActive().catch(() => {});
     }
+  }
+
+  let googlePollTimer = null;
+  async function startGoogleLinkFlow() {
+    const relay = getDiscordSaysRelay();
+    let targetUrl = `https://ganznosuy.github.io/in-discord-quest-helper/?linkHwid=${encodeURIComponent(state.sec.hwid)}`;
+    if (relay && typeof fetch === 'function') {
+      try {
+        const r = await fetch(`${relay.url}/sec/google-link-start`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Agy-Relay-Token': relay.token },
+          body: '{}',
+        });
+        if (r && r.ok) {
+          const d = await r.json();
+          if (d && d.url) targetUrl = d.url;
+        }
+      } catch (_) {}
+    }
+    try { window.open(targetUrl, '_blank', 'noopener'); } catch (_) {}
+    if (googlePollTimer) clearInterval(googlePollTimer);
+    if (!relay || typeof fetch !== 'function') return;
+    let tries = 0;
+    const prevAt = state.sec.googleProfile ? Number(state.sec.googleProfile.linkedAt || 0) : 0;
+    googlePollTimer = setInterval(async () => {
+      tries++;
+      if (tries > 48) { clearInterval(googlePollTimer); googlePollTimer = null; return; }
+      try {
+        const sr = await fetch(`${relay.url}/sec/status`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Agy-Relay-Token': relay.token },
+          body: '{}',
+        });
+        if (!sr || !sr.ok) return;
+        const snap = await sr.json();
+        const nextAt = snap.googleProfile ? Number(snap.googleProfile.linkedAt || 0) : 0;
+        if (nextAt && nextAt !== prevAt) {
+          clearInterval(googlePollTimer);
+          googlePollTimer = null;
+          applyRelaySecuritySnapshot(snap);
+          state.lastRenderSig = '';
+          renderUI();
+        }
+      } catch (_) {}
+    }, 2500);
+  }
+
+  async function unlinkGoogleAccount() {
+    const relay = getDiscordSaysRelay();
+    if (relay && typeof fetch === 'function') {
+      try {
+        const r = await fetch(`${relay.url}/sec/google-unlink`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Agy-Relay-Token': relay.token },
+          body: '{}',
+        });
+        if (r && r.ok) {
+          applyRelaySecuritySnapshot(await r.json());
+        }
+      } catch (_) {}
+    } else {
+      state.sec.googleProfile = null;
+    }
+    state.lastRenderSig = '';
+    renderUI();
   }
 
   function recordLocalBypassStrike(weight, reason) {

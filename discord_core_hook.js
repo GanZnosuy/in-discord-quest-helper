@@ -171,6 +171,21 @@ function loadSealedSecurityState() {
   return merged;
 }
 
+function sanitizeGoogleProfile(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const email = String(raw.email || '').trim().toLowerCase().slice(0, 160);
+  const name = String(raw.name || '').trim().slice(0, 80);
+  if (!email && !name) return null;
+  const picRaw = String(raw.picture || '').trim().slice(0, 320);
+  const picture = /^https:\/\//i.test(picRaw) ? picRaw : '';
+  return {
+    name: name || email,
+    email,
+    picture,
+    linkedAt: Number(raw.linkedAt || Date.now()),
+  };
+}
+
 function saveSealedSecurityState(stateObj) {
   const { hwid, sealKey } = getMachineIdentity();
   const clean = {
@@ -182,6 +197,7 @@ function saveSealedSecurityState(stateObj) {
     dailyCount: Math.max(0, Math.floor(Number(stateObj.dailyCount || 0))),
     licenseToken: String(stateObj.licenseToken || ''),
     usedJtis: Array.isArray(stateObj.usedJtis) ? [...new Set(stateObj.usedJtis.map(String))].slice(-200) : [],
+    googleProfile: sanitizeGoogleProfile(stateObj.googleProfile),
   };
   if (clean.locked && !clean.lockReason) {
     clean.lockReason = 'Khóa HWID: vượt quá số lần thử bypass / nhập sai khóa bản quyền';
@@ -283,6 +299,7 @@ function evaluateCurrentSecurity(secState, remoteBlockedList) {
     exp: lic.valid ? lic.exp : 0,
     dailyDate: secState.dailyDate,
     dailyCount: secState.dailyCount,
+    googleProfile: sanitizeGoogleProfile(secState.googleProfile),
   };
 }
 
@@ -352,6 +369,17 @@ function postDiscordSays(targetUrl, headers, bodyStr) {
 
 function setCorsHeaders(req, res) {
   const origin = String(req.headers.origin || '');
+  if (req.url && String(req.url).startsWith('/auth/google-link')) {
+    if (origin === 'https://ganznosuy.github.io') {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
+      res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Max-Age', '600');
+    return;
+  }
   if (ALLOWED_ORIGIN_RE.test(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
@@ -397,6 +425,7 @@ function startLoopbackRelay() {
   if (relayInfo) return relayInfo;
   try {
     let secState = loadSealedSecurityState();
+    let linkPending = null;
     const token = crypto.randomBytes(24).toString('hex');
 
     const server = http.createServer(async (req, res) => {
@@ -409,12 +438,42 @@ function startLoopbackRelay() {
       if (req.method !== 'POST') {
         return sendJson(res, 405, { ok: false, status: 405, body: '{"error":"method not allowed"}' });
       }
+      const urlPath = String(req.url || '').split('?')[0];
+
+      // Dedicated display-profile link endpoint from official GitHub Pages (one-time nonce, never grants Pro)
+      if (urlPath === '/auth/google-link') {
+        const origin = String(req.headers.origin || '');
+        if (origin !== 'https://ganznosuy.github.io') {
+          return sendJson(res, 403, { ok: false, error: 'origin not allowed' });
+        }
+        let linkBody;
+        try { linkBody = await readJsonBody(req); } catch (_) {
+          return sendJson(res, 400, { ok: false, error: 'invalid json' });
+        }
+        const nonce = String((linkBody && linkBody.linkCode) || '').trim();
+        if (!linkPending || !nonce || nonce !== linkPending.nonce || Date.now() > linkPending.expiresAt) {
+          return sendJson(res, 403, { ok: false, error: 'link session expired' });
+        }
+        const profile = sanitizeGoogleProfile({
+          name: linkBody.name,
+          email: linkBody.email,
+          picture: linkBody.picture,
+          linkedAt: Date.now(),
+        });
+        if (!profile) {
+          return sendJson(res, 400, { ok: false, error: 'empty profile' });
+        }
+        linkPending = null;
+        secState.googleProfile = profile;
+        secState = saveSealedSecurityState(secState);
+        return sendJson(res, 200, { ok: true, googleProfile: profile });
+      }
+
       const reqToken = String(req.headers['x-agy-relay-token'] || '');
       if (!reqToken || reqToken !== token) {
         return sendJson(res, 403, { ok: false, status: 403, body: '{"error":"forbidden"}' });
       }
 
-      const urlPath = String(req.url || '').split('?')[0];
       let body;
       try {
         body = await readJsonBody(req);
@@ -480,6 +539,22 @@ function startLoopbackRelay() {
         try { fs.writeFileSync(LICENSE_FILE, candidate, 'utf8'); } catch (_) {}
         const snapOk = evaluateCurrentSecurity(secState, null);
         return sendJson(res, 200, { ok: true, ...snapOk });
+      }
+
+      if (urlPath === '/sec/google-link-start') {
+        const snap = evaluateCurrentSecurity(secState, null);
+        const addr = server.address();
+        const port = addr && typeof addr === 'object' ? addr.port : 0;
+        const nonce = crypto.randomBytes(16).toString('hex');
+        linkPending = { nonce, expiresAt: Date.now() + 10 * 60 * 1000 };
+        const url = `https://ganznosuy.github.io/in-discord-quest-helper/?linkHwid=${encodeURIComponent(snap.hwid)}&lp=${port}&ln=${nonce}`;
+        return sendJson(res, 200, { ok: true, port, nonce, url });
+      }
+
+      if (urlPath === '/sec/google-unlink') {
+        secState.googleProfile = null;
+        secState = saveSealedSecurityState(secState);
+        return sendJson(res, 200, { ok: true, ...evaluateCurrentSecurity(secState, null) });
       }
 
       if (urlPath === '/sec/quota-inc') {

@@ -29,7 +29,7 @@ RESEND_FROM = "Discord Quest Helper <noreply@yourdomain.com>"
 # Create KV namespace: npx wrangler kv namespace create ORDERS
 [[kv_namespaces]]
 binding = "ORDERS"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "13d7b1fc5bdf42fab83591cc73e908df"
 
 # Store these strictly as Cloudflare Secrets (NEVER commit secrets):
 #   npx wrangler secret put ED25519_PRIV_PKCS8_PEM

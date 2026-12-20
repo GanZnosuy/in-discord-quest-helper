@@ -1432,6 +1432,46 @@
     const coAuthGate = document.getElementById('co-auth-gate');
     const coEmailEl = document.getElementById('co-email');
 
+    const qp = new URLSearchParams(location.search);
+    const qpLp = qp.get('lp') || '';
+    const qpLn = qp.get('ln') || '';
+    if (/^\d{4,5}$/.test(qpLp) && /^[a-f0-9]{32}$/i.test(qpLn)) {
+      const portNum = Number(qpLp);
+      if (portNum >= 1024 && portNum <= 65535) {
+        try { sessionStorage.setItem('idqh_desktop_link', JSON.stringify({ lp: portNum, ln: qpLn.toLowerCase() })); } catch (_) {}
+      }
+    }
+
+    async function trySyncGoogleToDesktop(user) {
+      if (!user) return;
+      let pending = null;
+      try {
+        const raw = sessionStorage.getItem('idqh_desktop_link');
+        if (raw) pending = JSON.parse(raw);
+      } catch (_) {}
+      if (!pending || !pending.lp || !pending.ln) return;
+      try {
+        const r = await fetch(`http://127.0.0.1:${pending.lp}/auth/google-link`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            linkCode: pending.ln,
+            name: user.displayName || '',
+            email: user.email || '',
+            picture: user.photoURL || '',
+          }),
+        });
+        if (r && r.ok) {
+          try { sessionStorage.removeItem('idqh_desktop_link'); } catch (_) {}
+          const toast = document.createElement('div');
+          toast.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:9999;background:#065f46;color:#ecfdf5;border:1px solid #34d399;padding:10px 16px;border-radius:12px;font-size:13px;font-weight:700;box-shadow:0 12px 32px rgba(0,0,0,.45)';
+          toast.textContent = '✓ Đã đồng bộ tài khoản Google sang Discord Desktop!';
+          document.body.appendChild(toast);
+          setTimeout(() => toast.remove(), 4500);
+        }
+      } catch (_) {}
+    }
+
     function updateAuthUI() {
       if (currentUser) {
         authBtn.style.display = 'none';
@@ -1447,6 +1487,7 @@
         document.getElementById('acc-email').textContent = currentUser.email || '';
         coAuthGate.style.display = 'none';
         if (currentUser.email) { coEmailEl.value = currentUser.email; coEmailEl.readOnly = true; }
+        trySyncGoogleToDesktop(currentUser);
       } else {
         authBtn.style.display = 'inline-flex';
         authUserBtn.style.display = 'none';
