@@ -5,17 +5,22 @@ service cloud.firestore {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
-    // Hồ sơ người dùng: chỉ đọc của mình, chỉ sửa displayName/photoURL/lastLoginAt.
-    // Không cho phép client tự ghi danh sách hwids.
+    // Hồ sơ người dùng: chỉ đọc của mình, whitelist field + giới hạn kiểu & độ dài.
+    // Không cho phép client tự ghi danh sách hwids hoặc giả mạo email.
     match /users/{uid} {
       allow read: if isSignedIn() && request.auth.uid == uid;
       allow create: if isSignedIn()
         && request.auth.uid == uid
-        && !('hwids' in request.resource.data);
+        && request.resource.data.keys().hasOnly(['email', 'displayName', 'photoURL', 'createdAt', 'lastLoginAt'])
+        && request.resource.data.email == request.auth.token.email
+        && (!('displayName' in request.resource.data) || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 80))
+        && (!('photoURL' in request.resource.data) || (request.resource.data.photoURL is string && request.resource.data.photoURL.size() <= 320));
       allow update: if isSignedIn()
         && request.auth.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['displayName', 'photoURL', 'lastLoginAt']);
+             .hasOnly(['displayName', 'photoURL', 'lastLoginAt'])
+        && (!('displayName' in request.resource.data) || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 80))
+        && (!('photoURL' in request.resource.data) || (request.resource.data.photoURL is string && request.resource.data.photoURL.size() <= 320));
       allow delete: if false;
     }
 

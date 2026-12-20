@@ -18,6 +18,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+    throw "Invalid -Repo parameter: '$Repo' (expected 'owner/name')."
+}
+if ($Branch -notmatch '^[A-Za-z0-9_./-]+$' -or $Branch -match '\.\.') {
+    throw "Invalid -Branch parameter: '$Branch'."
+}
+
 # Ensure TLS 1.2 for PowerShell 5.1 on Windows 10/11
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12

@@ -1440,6 +1440,13 @@
       if (portNum >= 1024 && portNum <= 65535) {
         try { sessionStorage.setItem('idqh_desktop_link', JSON.stringify({ lp: portNum, ln: qpLn.toLowerCase() })); } catch (_) {}
       }
+      try {
+        qp.delete('lp');
+        qp.delete('ln');
+        const nextQuery = qp.toString();
+        const nextUrl = location.pathname + (nextQuery ? `?${nextQuery}` : '') + location.hash;
+        history.replaceState(null, '', nextUrl);
+      } catch (_) {}
     }
 
     async function trySyncGoogleToDesktop(user) {
@@ -1476,12 +1483,13 @@
       if (currentUser) {
         authBtn.style.display = 'none';
         authUserBtn.style.display = 'inline-flex';
-        document.getElementById('auth-avatar').src = currentUser.photoURL || '';
+        const safeAvatar = /^https:\/\//i.test(String(currentUser.photoURL || '')) ? currentUser.photoURL : '';
+        document.getElementById('auth-avatar').src = safeAvatar;
         document.getElementById('auth-name').textContent = currentUser.displayName || currentUser.email || 'Tài khoản';
         document.getElementById('acc-signed-out').style.display = 'none';
         document.getElementById('acc-signed-in').style.display = 'block';
         const accAv = document.getElementById('acc-avatar');
-        if (currentUser.photoURL) { accAv.src = currentUser.photoURL; accAv.style.display = 'block'; }
+        if (safeAvatar) { accAv.src = safeAvatar; accAv.style.display = 'block'; }
         else accAv.style.display = 'none';
         document.getElementById('acc-title').textContent = currentUser.displayName || 'Tài khoản Google';
         document.getElementById('acc-email').textContent = currentUser.email || '';
@@ -1786,7 +1794,7 @@
           return;
         }
         const qrImg = document.getElementById('co-qr-img');
-        if (data.qrUrl) { qrImg.src = data.qrUrl; qrImg.style.display = 'block'; }
+        if (/^https:\/\//i.test(String(data.qrUrl || ''))) { qrImg.src = data.qrUrl; qrImg.style.display = 'block'; }
         else { qrImg.style.display = 'none'; }
         document.getElementById('co-amount').textContent = Number(data.amount).toLocaleString('vi-VN') + 'đ';
         document.getElementById('co-code').textContent = data.orderCode;

@@ -30,6 +30,8 @@ const PLANS = {
 const PENDING_TTL_SEC = 24 * 3600;
 const RATE_LIMIT_WINDOW_SEC = 60;
 const RATE_LIMIT_MAX_PER_IP = 10;
+const NOTIFY_COOLDOWN_MS = 5 * 60 * 1000;
+const inFlightBurns = new Set();
 
 // ==================== CRYPTO HELPERS ====================
 function toBase64Url(bytes) {
@@ -180,21 +182,33 @@ function buildOrderQrInfo(env, amount, orderCode) {
   };
 }
 
+function sanitizeWebhookText(s, maxLen = 140) {
+  return String(s || '')
+    .replace(/[\r\n`<>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
 async function sendAdminPendingNotice(env, order, note) {
   const webhook = String(env.ADMIN_DISCORD_WEBHOOK || '').trim();
   if (!/^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/webhooks\//i.test(webhook)) return;
   try {
+    const safeNote = sanitizeWebhookText(note, 140);
+    const safeEmail = sanitizeWebhookText(order.email, 160);
+    const safeHwid = sanitizeWebhookText(order.hwid, 32);
     await fetch(webhook, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        allowed_mentions: { parse: [] },
         content: [
           `🔔 **Khách báo đã chuyển ZaloPay — cần duyệt**`,
           `• Mã đơn: \`${order.code}\``,
           `• Gói: **${order.plan}** (${order.amount.toLocaleString('vi-VN')}đ)`,
-          `• HWID: \`${order.hwid}\``,
-          note ? `• Lời nhắn/Mã GD: ${note}` : null,
-          order.email ? `• Email: ${order.email}` : null,
+          `• HWID: \`${safeHwid}\``,
+          safeNote ? `• Lời nhắn/Mã GD: ${safeNote}` : null,
+          safeEmail ? `• Email: ${safeEmail}` : null,
           `• Duyệt tự động gửi key: \`POST /admin/approve { "orderCode": "${order.code}" }\``,
         ].filter(Boolean).join('\n'),
       }),
@@ -224,6 +238,9 @@ function jsonResponse(obj, status, headers) {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'X-Frame-Options': 'DENY',
       ...headers,
     },
   });
@@ -256,11 +273,14 @@ async function sendAdminDiscordNotice(env, order) {
   const webhook = String(env.ADMIN_DISCORD_WEBHOOK || '').trim();
   if (!/^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/webhooks\//i.test(webhook)) return;
   try {
+    const safeEmail = sanitizeWebhookText(order.email, 160);
+    const safeHwid = sanitizeWebhookText(order.hwid, 32);
     await fetch(webhook, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        content: `💰 **Đơn Pro mới đã thanh toán**\n• Mã đơn: \`${order.code}\`\n• Gói: **${order.plan}** (${order.amount.toLocaleString('vi-VN')}đ)\n• HWID: \`${order.hwid}\`${order.email ? `\n• Email: ${order.email}` : ''}`,
+        allowed_mentions: { parse: [] },
+        content: `💰 **Đơn Pro mới đã thanh toán**\n• Mã đơn: \`${order.code}\`\n• Gói: **${order.plan}** (${order.amount.toLocaleString('vi-VN')}đ)\n• HWID: \`${safeHwid}\`${safeEmail ? `\n• Email: ${safeEmail}` : ''}`,
       }),
     });
   } catch (_) {}
@@ -334,12 +354,12 @@ async function recordUserOrderIndex(env, uid, orderCode) {
   await env.ORDERS.put(idxKey, JSON.stringify(next));
 }
 
-async function checkRateLimit(env, ip) {
+async function checkRateLimit(env, ip, bucketName = 'default', maxPerWindow = RATE_LIMIT_MAX_PER_IP) {
   if (!env.ORDERS || !ip) return true;
   const bucket = Math.floor(Date.now() / (RATE_LIMIT_WINDOW_SEC * 1000));
-  const key = `rl:${ip}:${bucket}`;
+  const key = `rl:${bucketName}:${ip}:${bucket}`;
   const cur = Number((await env.ORDERS.get(key)) || '0');
-  if (cur >= RATE_LIMIT_MAX_PER_IP) return false;
+  if (cur >= maxPerWindow) return false;
   await env.ORDERS.put(key, String(cur + 1), { expirationTtl: RATE_LIMIT_WINDOW_SEC * 2 });
   return true;
 }
@@ -359,10 +379,11 @@ export default {
       return jsonResponse({ ok: true, service: 'idqh-license-worker' }, 200, cors);
     }
 
+    const ip = String(request.headers.get('CF-Connecting-IP') || 'unknown');
+
     // 1. Create PENDING Order & VietQR/ZaloPay
     if (pathname === '/order/create' && request.method === 'POST') {
-      const ip = String(request.headers.get('CF-Connecting-IP') || 'unknown');
-      const allowed = await checkRateLimit(env, ip);
+      const allowed = await checkRateLimit(env, ip, 'create', 10);
       if (!allowed) {
         return jsonResponse({ ok: false, error: 'Quá nhiều yêu cầu, vui lòng thử lại sau 1 phút.' }, 429, cors);
       }
@@ -449,17 +470,30 @@ export default {
 
     // 2. Poll Order Status
     if (pathname === '/order/status' && request.method === 'GET') {
+      const allowed = await checkRateLimit(env, ip, 'status', 40);
+      if (!allowed) {
+        return jsonResponse({ ok: false, error: 'Quá nhiều yêu cầu, vui lòng thử lại sau 1 phút.' }, 429, cors);
+      }
       const code = String(url.searchParams.get('code') || '').trim().toUpperCase();
       if (!ORDER_CODE_RE.test(code)) {
         return jsonResponse({ ok: false, error: 'Mã đơn không hợp lệ.' }, 400, cors);
       }
+
+      let preAuth = null;
+      if (isAuthRequired(env)) {
+        preAuth = await resolveFirebaseCaller(request, env);
+        if (!preAuth.user) {
+          return jsonResponse({ ok: false, error: preAuth.error || 'Vui lòng đăng nhập Google để xem đơn hàng này.' }, 401, cors);
+        }
+      }
+
       const raw = await env.ORDERS.get(`order:${code}`);
       if (!raw) return jsonResponse({ ok: false, error: 'Không tìm thấy đơn hàng hoặc đơn đã hết hạn.' }, 404, cors);
       const order = JSON.parse(raw);
 
       // Protect order status & licenseKey when order belongs to a Google account
       if (order.ownerUid) {
-        const auth = await resolveFirebaseCaller(request, env);
+        const auth = preAuth || (await resolveFirebaseCaller(request, env));
         if (!auth.user) {
           return jsonResponse({ ok: false, error: auth.error || 'Vui lòng đăng nhập Google để xem đơn hàng này.' }, 401, cors);
         }
@@ -504,6 +538,10 @@ export default {
 
     // 2a. Authenticated user's order & key history
     if (pathname === '/me/orders' && request.method === 'GET') {
+      const allowed = await checkRateLimit(env, ip, 'me', 20);
+      if (!allowed) {
+        return jsonResponse({ ok: false, error: 'Quá nhiều yêu cầu, vui lòng thử lại sau 1 phút.' }, 429, cors);
+      }
       if (!isFirebaseConfigured(env)) {
         return jsonResponse({ ok: false, error: 'Firebase Auth chưa được cấu hình trên máy chủ.' }, 503, cors);
       }
@@ -552,15 +590,14 @@ export default {
 
     // 2b. Buyer reports ZaloPay transfer sent -> pings Admin Discord Webhook
     if (pathname === '/order/notify-paid' && request.method === 'POST') {
-      const ip = String(request.headers.get('CF-Connecting-IP') || 'unknown');
-      const allowed = await checkRateLimit(env, ip);
+      const allowed = await checkRateLimit(env, ip, 'notify', 10);
       if (!allowed) {
         return jsonResponse({ ok: false, error: 'Quá nhiều yêu cầu, vui lòng thử lại sau.' }, 429, cors);
       }
       const body = await readJsonSafe(request);
       if (!body) return jsonResponse({ ok: false, error: 'Dữ liệu JSON không hợp lệ.' }, 400, cors);
       const code = String(body.orderCode || '').trim().toUpperCase();
-      const note = String(body.note || '').trim().slice(0, 140);
+      const note = sanitizeWebhookText(body.note, 140);
       if (!ORDER_CODE_RE.test(code)) {
         return jsonResponse({ ok: false, error: 'Mã đơn không hợp lệ.' }, 400, cors);
       }
@@ -579,6 +616,13 @@ export default {
       if (order.status === 'PAID') {
         return jsonResponse({ ok: true, status: 'PAID', orderCode: code, licenseKey: order.licenseKey }, 200, cors);
       }
+      if (
+        order.status === 'WAITING_CONFIRM' &&
+        order.notifiedAt &&
+        Date.now() - Date.parse(order.notifiedAt) < NOTIFY_COOLDOWN_MS
+      ) {
+        return jsonResponse({ ok: true, status: 'WAITING_CONFIRM', orderCode: code, alreadyNotified: true }, 200, cors);
+      }
       order.status = 'WAITING_CONFIRM';
       order.buyerNote = note;
       order.notifiedAt = new Date().toISOString();
@@ -591,6 +635,10 @@ export default {
 
     // 2c. Admin approves a ZaloPay order -> signs Ed25519 key & delivers to polling buyer + email
     if (pathname === '/admin/approve' && request.method === 'POST') {
+      const allowed = await checkRateLimit(env, ip, 'admin', 20);
+      if (!allowed) {
+        return jsonResponse({ ok: false, error: 'Too many requests' }, 429, cors);
+      }
       const expected = String(env.ADMIN_API_KEY || '').trim();
       const received = extractAuthToken(request);
       if (!expected || !received || !timingSafeEqualStr(received, expected)) {
@@ -623,6 +671,10 @@ export default {
 
     // 3. SePay Bank Transfer Webhook (Authoritative Ed25519 Issuance)
     if (pathname === '/webhook/sepay' && request.method === 'POST') {
+      const allowed = await checkRateLimit(env, ip, 'webhook', 60);
+      if (!allowed) {
+        return jsonResponse({ ok: false, error: 'Too many requests' }, 429, cors);
+      }
       const expected = String(env.SEPAY_WEBHOOK_TOKEN || '').trim();
       const received = extractAuthToken(request);
       if (!expected || !received || !timingSafeEqualStr(received, expected)) {
@@ -684,8 +736,7 @@ export default {
 
     // 3b. Global Single-Use Key Redemption (burns key forever after EXACTLY 1 activation)
     if (pathname === '/license/redeem' && request.method === 'POST') {
-      const ip = String(request.headers.get('CF-Connecting-IP') || 'unknown');
-      const allowed = await checkRateLimit(env, ip);
+      const allowed = await checkRateLimit(env, ip, 'redeem', 10);
       if (!allowed) {
         return jsonResponse({ ok: false, error: 'Quá nhiều yêu cầu, vui lòng thử lại sau 1 phút.' }, 429, cors);
       }
@@ -703,24 +754,19 @@ export default {
         return jsonResponse({ ok: false, error: check.reason }, 403, cors);
       }
       const p = check.payload;
+      if (p.redeemed === true || Boolean(p.parentJti)) {
+        return jsonResponse(
+          { ok: false, error: 'Chứng chỉ này đã được kích hoạt khóa thiết bị — hãy dán trực tiếp vào Discord.' },
+          409,
+          cors
+        );
+      }
       if (p.hwid !== 'ANY' && p.hwid !== hwid) {
         return jsonResponse({ ok: false, error: `Khóa này thuộc thiết bị khác (${p.hwid}).` }, 403, cors);
       }
       const nowSec = Math.floor(Date.now() / 1000);
       if (p.exp && Number(p.exp) > 0 && Number(p.exp) <= nowSec) {
         return jsonResponse({ ok: false, error: 'Khóa Pro đã hết hạn.' }, 403, cors);
-      }
-
-      // Burn key by jti (or full key SHA-256 fallback) — strictly single-use worldwide
-      const burnId = p.jti ? `jti:${String(p.jti)}` : `hash:${await sha256Hex(candidate)}`;
-      const burnKey = `redeem:${burnId}`;
-      const alreadyUsed = await env.ORDERS.get(burnKey);
-      if (alreadyUsed) {
-        return jsonResponse(
-          { ok: false, error: 'Khóa này đã được kích hoạt trước đó (mỗi khóa chỉ dùng được 1 lần duy nhất).' },
-          409,
-          cors
-        );
       }
 
       // Optional Google account binding on redeem for audit / HWID support
@@ -730,19 +776,43 @@ export default {
         if (auth.user) redeemedBy = auth.user;
       }
 
-      // Record permanent burn (no TTL)
-      await env.ORDERS.put(
-        burnKey,
-        JSON.stringify({
-          hwid,
-          plan: p.plan,
-          burnedAt: new Date().toISOString(),
-          burnedByUid: redeemedBy ? redeemedBy.uid : '',
-          burnedByEmail: redeemedBy ? redeemedBy.email : '',
-        })
-      );
+      // Burn key by jti (or full key SHA-256 fallback) — strictly single-use worldwide
+      const burnId = p.jti ? `jti:${String(p.jti)}` : `hash:${await sha256Hex(candidate)}`;
+      const burnKey = `redeem:${burnId}`;
+      if (inFlightBurns.has(burnKey)) {
+        return jsonResponse(
+          { ok: false, error: 'Khóa này đang được kích hoạt ở một yêu cầu khác, vui lòng thử lại sau.' },
+          409,
+          cors
+        );
+      }
+      inFlightBurns.add(burnKey);
+      try {
+        const alreadyUsed = await env.ORDERS.get(burnKey);
+        if (alreadyUsed) {
+          return jsonResponse(
+            { ok: false, error: 'Khóa này đã được kích hoạt trước đó (mỗi khóa chỉ dùng được 1 lần duy nhất).' },
+            409,
+            cors
+          );
+        }
 
-      // Issue final device-bound Pro certificate for offline use on this HWID
+        // Record permanent burn (no TTL)
+        await env.ORDERS.put(
+          burnKey,
+          JSON.stringify({
+            hwid,
+            plan: p.plan,
+            burnedAt: new Date().toISOString(),
+            burnedByUid: redeemedBy ? redeemedBy.uid : '',
+            burnedByEmail: redeemedBy ? redeemedBy.email : '',
+          })
+        );
+      } finally {
+        inFlightBurns.delete(burnKey);
+      }
+
+      // Issue final device-bound Pro certificate for offline use on this HWID (non-redeemable again)
       const remainingDays = p.exp && Number(p.exp) > 0 ? Math.max(0.01, (Number(p.exp) - nowSec) / 86400) : 0;
       const cert = await signProLicense(
         env.ED25519_PRIV_PKCS8_PEM,
@@ -750,7 +820,7 @@ export default {
         String(p.plan || 'PRO'),
         remainingDays,
         nowSec,
-        { parentJti: p.jti || '', once: true }
+        { parentJti: p.jti || '', once: false, redeemed: true }
       );
 
       return jsonResponse(
@@ -769,6 +839,10 @@ export default {
 
     // 4. Protected Admin Manual Key Issuer (supports --hwid ANY for pre-generated single-use voucher batches)
     if (pathname === '/admin/issue' && request.method === 'POST') {
+      const allowed = await checkRateLimit(env, ip, 'admin', 20);
+      if (!allowed) {
+        return jsonResponse({ ok: false, error: 'Too many requests' }, 429, cors);
+      }
       const expected = String(env.ADMIN_API_KEY || '').trim();
       const received = extractAuthToken(request);
       if (!expected || !received || !timingSafeEqualStr(received, expected)) {
@@ -777,7 +851,10 @@ export default {
       const body = await readJsonSafe(request);
       if (!body) return jsonResponse({ ok: false, error: 'Invalid JSON' }, 400, cors);
       const hwid = String(body.hwid || '').trim().toUpperCase();
-      const days = Number(body.days || 0);
+      const days = Number(body.days ?? 0);
+      if (!Number.isFinite(days) || days < 0 || days > 3650) {
+        return jsonResponse({ ok: false, error: 'Invalid days (must be 0..3650)' }, 400, cors);
+      }
       const plan = String(body.plan || (days > 0 ? `PRO_${days}D` : 'PRO_LIFETIME')).trim();
       if (hwid !== 'ANY' && !HWID_RE.test(hwid)) {
         return jsonResponse({ ok: false, error: 'Invalid HWID (use IDQH-XXXX-XXXX-XXXX or ANY)' }, 400, cors);

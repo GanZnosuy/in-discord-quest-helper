@@ -5,8 +5,12 @@
 
 const GOOGLE_JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+const KID_RE = /^[A-Za-z0-9_-]{8,128}$/;
+const MAX_JWT_LEN = 8192;
+const JWKS_REFRESH_COOLDOWN_MS = 60_000;
 
 let jwksCache = { keys: null, expiresAt: 0 };
+let lastForcedRefreshMs = 0;
 
 function b64UrlToBytes(b64u) {
   const norm = String(b64u || '').replace(/-/g, '+').replace(/_/g, '/');
@@ -42,6 +46,7 @@ async function fetchGoogleJwks(nowMs) {
 
 export function clearJwksCache() {
   jwksCache = { keys: null, expiresAt: 0 };
+  lastForcedRefreshMs = 0;
 }
 
 export function extractBearerToken(request) {
@@ -59,6 +64,7 @@ export async function verifyFirebaseIdToken(token, projectId, opts = {}) {
   const raw = String(token || '').trim();
   const pid = String(projectId || '').trim();
   if (!raw || !pid) return { valid: false, reason: 'Thiếu token đăng nhập hoặc cấu hình Firebase.' };
+  if (raw.length > MAX_JWT_LEN) return { valid: false, reason: 'Token đăng nhập vượt quá độ dài cho phép.' };
 
   const parts = raw.split('.');
   if (parts.length !== 3) return { valid: false, reason: 'Định dạng token không hợp lệ.' };
@@ -72,7 +78,7 @@ export async function verifyFirebaseIdToken(token, projectId, opts = {}) {
     return { valid: false, reason: 'Không giải mã được token đăng nhập.' };
   }
 
-  if (!header || header.alg !== 'RS256' || !header.kid) {
+  if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string' || !KID_RE.test(header.kid)) {
     return { valid: false, reason: 'Thuật toán token không được hỗ trợ.' };
   }
 
@@ -91,6 +97,9 @@ export async function verifyFirebaseIdToken(token, projectId, opts = {}) {
   if (!Number.isFinite(Number(payload.iat)) || Number(payload.iat) > nowSec + 60) {
     return { valid: false, reason: 'Thời gian phát hành token không hợp lệ (iat).' };
   }
+  if (!Number.isFinite(Number(payload.auth_time)) || Number(payload.auth_time) <= 0 || Number(payload.auth_time) > nowSec + 60) {
+    return { valid: false, reason: 'Thời gian xác thực phiên không hợp lệ (auth_time).' };
+  }
   if (typeof payload.sub !== 'string' || payload.sub.length === 0 || payload.sub.length > 128) {
     return { valid: false, reason: 'Thiếu mã người dùng Firebase (uid).' };
   }
@@ -102,9 +111,10 @@ export async function verifyFirebaseIdToken(token, projectId, opts = {}) {
     const keys = opts.jwks || (await fetchGoogleJwks(nowMs));
     const jwk = keys.find((k) => k && k.kid === header.kid);
     if (!jwk) {
-      // One forced cache refresh in case Google rotated keys
-      if (!opts.jwks) {
-        clearJwksCache();
+      // Rate-limited forced refresh in case Google rotated keys (blocks fake-kid DoS)
+      if (!opts.jwks && nowMs - lastForcedRefreshMs >= JWKS_REFRESH_COOLDOWN_MS) {
+        lastForcedRefreshMs = nowMs;
+        jwksCache = { keys: null, expiresAt: 0 };
         const fresh = await fetchGoogleJwks(nowMs);
         const retryJwk = fresh.find((k) => k && k.kid === header.kid);
         if (!retryJwk) return { valid: false, reason: 'Không tìm thấy khóa xác thực token (kid).' };
@@ -119,6 +129,9 @@ export async function verifyFirebaseIdToken(token, projectId, opts = {}) {
 }
 
 async function verifyWithJwk(jwk, parts, payload) {
+  if (!jwk || jwk.kty !== 'RSA') {
+    return { valid: false, reason: 'Khóa xác thực không hợp lệ (kty).' };
+  }
   const key = await crypto.subtle.importKey(
     'jwk',
     jwk,

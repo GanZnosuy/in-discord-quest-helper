@@ -289,6 +289,30 @@ test('super-long unique single-use voucher keys burn globally after EXACTLY 1 ac
     env
   );
   assert.equal(r2.status, 200);
+  const d2 = await r2.json();
+
+  // Re-redeeming an already-activated device cert MUST fail with 409 (no infinite redeem chain)
+  const rChain = await worker.fetch(
+    req('/license/redeem', {
+      method: 'POST',
+      body: { licenseKey: d2.activatedCert, hwid: 'IDQH-9999-8888-7777' },
+    }),
+    env
+  );
+  assert.equal(rChain.status, 409);
+
+  // Admin issue rejects negative, NaN, and >3650 days
+  for (const badDays of [-1, 'not-a-number', 3651]) {
+    const bad = await worker.fetch(
+      req('/admin/issue', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-secret-999' },
+        body: { hwid: 'IDQH-1111-2222-3333', days: badDays },
+      }),
+      env
+    );
+    assert.equal(bad.status, 400);
+  }
 });
 
 test('Firebase Google Auth RS256: protects order create/status/history & records redeem uid', async () => {
@@ -307,6 +331,7 @@ test('Firebase Google Auth RS256: protects order create/status/history & records
       email_verified: true,
       name: 'Alice Nguyen',
       iat: nowSec - 10,
+      auth_time: nowSec - 10,
       exp: nowSec + 3600,
       ...payloadOverrides,
     };
@@ -317,13 +342,21 @@ test('Firebase Google Auth RS256: protects order create/status/history & records
   }
 
   const origFetch = globalThis.fetch;
+  let jwksFetchCount = 0;
+  const webhookCalls = [];
   clearJwksCache();
   globalThis.fetch = async (url, init) => {
-    if (String(url).includes('securetoken@system.gserviceaccount.com')) {
+    const u = String(url);
+    if (u.includes('securetoken@system.gserviceaccount.com')) {
+      jwksFetchCount++;
       return new Response(JSON.stringify({ keys: [jwkPub] }), {
         status: 200,
         headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' },
       });
+    }
+    if (u.includes('discord.com/api/webhooks/')) {
+      webhookCalls.push(JSON.parse(String(init.body || '{}')));
+      return new Response('{}', { status: 204 });
     }
     return origFetch(url, init);
   };
@@ -333,21 +366,28 @@ test('Firebase Google Auth RS256: protects order create/status/history & records
       FIREBASE_PROJECT_ID: projectId,
       REQUIRE_AUTH_FOR_ORDERS: 'true',
       PAYMENT_MODE: 'zalopay_manual',
+      ADMIN_DISCORD_WEBHOOK: 'https://discord.com/api/webhooks/123456/test-token',
     });
 
-    // 1. Unauthenticated create blocked (401)
+    // 1. Unauthenticated create & status (even nonexistent order code) blocked (401)
     const unauth = await worker.fetch(
       req('/order/create', { method: 'POST', body: { hwid: 'IDQH-AAAA-BBBB-CCCC', plan: 'PRO_30D' } }),
       env
     );
     assert.equal(unauth.status, 401);
+    const enumAttempt = await worker.fetch(req('/order/status?code=IDQH999999'), env);
+    assert.equal(enumAttempt.status, 401);
+    assert.equal(enumAttempt.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(enumAttempt.headers.get('x-frame-options'), 'DENY');
+    assert.equal(enumAttempt.headers.get('referrer-policy'), 'no-referrer');
 
-    // 2. Expired, wrong-aud, and unverified-email tokens rejected (401)
+    // 2. Expired, wrong-aud, unverified-email, missing auth_time, and bad kid rejected (401)
     const nowSec = Math.floor(Date.now() / 1000);
     for (const badOverrides of [
       { exp: nowSec - 60 },
       { aud: 'wrong-proj' },
       { email_verified: false },
+      { auth_time: 0 },
     ]) {
       const r = await worker.fetch(
         req('/order/create', {
@@ -359,6 +399,32 @@ test('Firebase Google Auth RS256: protects order create/status/history & records
       );
       assert.equal(r.status, 401);
     }
+    const badKid = await worker.fetch(
+      req('/order/create', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${signJwt({}, 'bad!kid')}` },
+        body: { hwid: 'IDQH-AAAA-BBBB-CCCC', plan: 'PRO_30D' },
+      }),
+      env
+    );
+    assert.equal(badKid.status, 401);
+
+    // 2b. Fake-kid spam from distinct IPs still forces at most 1 JWKS refresh within cooldown window
+    for (let i = 0; i < 4; i++) {
+      const fk = await worker.fetch(
+        req('/order/create', {
+          method: 'POST',
+          headers: {
+            'CF-Connecting-IP': `203.0.113.${i + 1}`,
+            Authorization: `Bearer ${signJwt({}, `unknown-kid-${i}`)}`,
+          },
+          body: { hwid: 'IDQH-AAAA-BBBB-CCCC', plan: 'PRO_30D' },
+        }),
+        env
+      );
+      assert.equal(fk.status, 401);
+    }
+    assert.equal(jwksFetchCount, 2, 'Expected initial fetch + at most 1 cooldown-gated forced refresh');
 
     // 3. Alice creates order (spoofed email in body is ignored in favor of Google token email)
     const aliceToken = signJwt({ sub: 'uid-alice', email: 'alice@gmail.com' });
@@ -366,7 +432,10 @@ test('Firebase Google Auth RS256: protects order create/status/history & records
     const cRes = await worker.fetch(
       req('/order/create', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${aliceToken}` },
+        headers: {
+          'CF-Connecting-IP': '198.51.100.10',
+          Authorization: `Bearer ${aliceToken}`,
+        },
         body: { hwid: 'IDQH-AAAA-BBBB-CCCC', plan: 'PRO_30D', email: 'spoof@evil.test' },
       }),
       env
@@ -392,6 +461,31 @@ test('Firebase Google Auth RS256: protects order create/status/history & records
       env
     );
     assert.equal(bobNotify.status, 403);
+
+    // 4b. Notify-paid disables webhook mentions, strips newlines/backticks, and enforces 5-min cooldown
+    const n1 = await (await worker.fetch(
+      req('/order/notify-paid', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${aliceToken}` },
+        body: { orderCode: created.orderCode, note: '@everyone `fake`\ninjected' },
+      }),
+      env
+    )).json();
+    assert.equal(n1.status, 'WAITING_CONFIRM');
+    assert.equal(webhookCalls.length, 1);
+    assert.deepEqual(webhookCalls[0].allowed_mentions, { parse: [] });
+    assert.ok(!webhookCalls[0].content.includes('`fake`'));
+
+    const n2 = await (await worker.fetch(
+      req('/order/notify-paid', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${aliceToken}` },
+        body: { orderCode: created.orderCode, note: 'spam again' },
+      }),
+      env
+    )).json();
+    assert.equal(n2.alreadyNotified, true);
+    assert.equal(webhookCalls.length, 1, 'Expected 5-min cooldown to suppress duplicate webhook ping');
 
     // 5. Admin approves -> Alice sees PAID order + licenseKey via GET /me/orders; Bob sees empty list
     const appRes = await worker.fetch(

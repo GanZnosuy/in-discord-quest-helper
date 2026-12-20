@@ -88,8 +88,18 @@ function getStatePaths() {
   return [...new Set(p)];
 }
 
+function safeEqualStr(a, b) {
+  const sa = String(a || '');
+  const sb = String(b || '');
+  if (!sa || !sb) return false;
+  const ba = Buffer.from(sa, 'utf8');
+  const bb = Buffer.from(sb, 'utf8');
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
 function computeStateMac(sealKey, dataObj) {
-  const canonical = JSON.stringify({
+  const canonicalObj = {
     hwid: dataObj.hwid,
     strikes: Number(dataObj.strikes || 0),
     locked: Boolean(dataObj.locked),
@@ -98,8 +108,12 @@ function computeStateMac(sealKey, dataObj) {
     dailyCount: Number(dataObj.dailyCount || 0),
     licenseToken: String(dataObj.licenseToken || ''),
     usedJtis: Array.isArray(dataObj.usedJtis) ? dataObj.usedJtis : [],
-  });
-  return crypto.createHmac('sha256', sealKey).update(canonical, 'utf8').digest('hex');
+  };
+  const gp = sanitizeGoogleProfile(dataObj.googleProfile);
+  if (gp) {
+    canonicalObj.googleProfile = gp;
+  }
+  return crypto.createHmac('sha256', sealKey).update(JSON.stringify(canonicalObj), 'utf8').digest('hex');
 }
 
 function loadSealedSecurityState() {
@@ -114,6 +128,7 @@ function loadSealedSecurityState() {
     dailyCount: 0,
     licenseToken: '',
     usedJtis: [],
+    googleProfile: null,
   };
   let tamperDetected = false;
 
@@ -147,6 +162,10 @@ function loadSealedSecurityState() {
       if (Array.isArray(d.usedJtis)) {
         merged.usedJtis = [...new Set([...merged.usedJtis, ...d.usedJtis.map(String)])];
       }
+      const gp = sanitizeGoogleProfile(d.googleProfile);
+      if (gp && (!merged.googleProfile || gp.linkedAt > merged.googleProfile.linkedAt)) {
+        merged.googleProfile = gp;
+      }
     } catch (_) {
       tamperDetected = true;
     }
@@ -177,7 +196,9 @@ function sanitizeGoogleProfile(raw) {
   const name = String(raw.name || '').trim().slice(0, 80);
   if (!email && !name) return null;
   const picRaw = String(raw.picture || '').trim().slice(0, 320);
-  const picture = /^https:\/\//i.test(picRaw) ? picRaw : '';
+  const picture = /^https:\/\/(?:lh[0-9a-z-]*\.googleusercontent\.com|googleusercontent\.com)\//i.test(picRaw)
+    ? picRaw
+    : '';
   return {
     name: name || email,
     email,
@@ -369,7 +390,8 @@ function postDiscordSays(targetUrl, headers, bodyStr) {
 
 function setCorsHeaders(req, res) {
   const origin = String(req.headers.origin || '');
-  if (req.url && String(req.url).startsWith('/auth/google-link')) {
+  const urlPath = String(req.url || '').split('?')[0];
+  if (urlPath === '/auth/google-link') {
     if (origin === 'https://ganznosuy.github.io') {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Private-Network', 'true');
@@ -451,8 +473,16 @@ function startLoopbackRelay() {
           return sendJson(res, 400, { ok: false, error: 'invalid json' });
         }
         const nonce = String((linkBody && linkBody.linkCode) || '').trim();
-        if (!linkPending || !nonce || nonce !== linkPending.nonce || Date.now() > linkPending.expiresAt) {
+        if (!linkPending || Date.now() > linkPending.expiresAt) {
+          linkPending = null;
           return sendJson(res, 403, { ok: false, error: 'link session expired' });
+        }
+        if (!safeEqualStr(nonce, linkPending.nonce)) {
+          linkPending.attempts = Number(linkPending.attempts || 0) + 1;
+          if (linkPending.attempts >= 5) {
+            linkPending = null;
+          }
+          return sendJson(res, 403, { ok: false, error: 'invalid link code' });
         }
         const profile = sanitizeGoogleProfile({
           name: linkBody.name,
@@ -470,7 +500,7 @@ function startLoopbackRelay() {
       }
 
       const reqToken = String(req.headers['x-agy-relay-token'] || '');
-      if (!reqToken || reqToken !== token) {
+      if (!safeEqualStr(reqToken, token)) {
         return sendJson(res, 403, { ok: false, status: 403, body: '{"error":"forbidden"}' });
       }
 
@@ -546,7 +576,7 @@ function startLoopbackRelay() {
         const addr = server.address();
         const port = addr && typeof addr === 'object' ? addr.port : 0;
         const nonce = crypto.randomBytes(16).toString('hex');
-        linkPending = { nonce, expiresAt: Date.now() + 10 * 60 * 1000 };
+        linkPending = { nonce, expiresAt: Date.now() + 10 * 60 * 1000, attempts: 0 };
         const url = `https://ganznosuy.github.io/in-discord-quest-helper/?linkHwid=${encodeURIComponent(snap.hwid)}&lp=${port}&ln=${nonce}`;
         return sendJson(res, 200, { ok: true, port, nonce, url });
       }
