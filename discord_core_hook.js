@@ -97,6 +97,7 @@ function computeStateMac(sealKey, dataObj) {
     dailyDate: String(dataObj.dailyDate || ''),
     dailyCount: Number(dataObj.dailyCount || 0),
     licenseToken: String(dataObj.licenseToken || ''),
+    usedJtis: Array.isArray(dataObj.usedJtis) ? dataObj.usedJtis : [],
   });
   return crypto.createHmac('sha256', sealKey).update(canonical, 'utf8').digest('hex');
 }
@@ -112,6 +113,7 @@ function loadSealedSecurityState() {
     dailyDate: today,
     dailyCount: 0,
     licenseToken: '',
+    usedJtis: [],
   };
   let tamperDetected = false;
 
@@ -141,6 +143,9 @@ function loadSealedSecurityState() {
       }
       if (d.licenseToken && !merged.licenseToken) {
         merged.licenseToken = String(d.licenseToken);
+      }
+      if (Array.isArray(d.usedJtis)) {
+        merged.usedJtis = [...new Set([...merged.usedJtis, ...d.usedJtis.map(String)])];
       }
     } catch (_) {
       tamperDetected = true;
@@ -176,6 +181,7 @@ function saveSealedSecurityState(stateObj) {
     dailyDate: String(stateObj.dailyDate || todayDateKey()),
     dailyCount: Math.max(0, Math.floor(Number(stateObj.dailyCount || 0))),
     licenseToken: String(stateObj.licenseToken || ''),
+    usedJtis: Array.isArray(stateObj.usedJtis) ? [...new Set(stateObj.usedJtis.map(String))].slice(-200) : [],
   };
   if (clean.locked && !clean.lockReason) {
     clean.lockReason = 'Khóa HWID: vượt quá số lần thử bypass / nhập sai khóa bản quyền';
@@ -216,6 +222,9 @@ function verifyEd25519License(tokenStr, expectedHwid) {
     if (payload.hwid === 'IDQH-0000-TEST-0000') {
       return { valid: false, reason: 'Khóa unit-test bị từ chối trên thiết bị thật' };
     }
+    if (payload.hwid === 'ANY') {
+      return { valid: false, reason: 'Khóa dùng 1 lần cần kích hoạt trực tuyến qua máy chủ xác thực' };
+    }
     if (payload.hwid !== expectedHwid) {
       return { valid: false, reason: `Khóa này thuộc thiết bị khác (${payload.hwid})` };
     }
@@ -227,6 +236,8 @@ function verifyEd25519License(tokenStr, expectedHwid) {
       valid: true,
       plan: String(payload.plan || 'PRO'),
       exp: Number(payload.exp || 0),
+      jti: payload.jti ? String(payload.jti) : '',
+      once: Boolean(payload.once),
     };
   } catch (_) {
     return { valid: false, reason: 'Không thể giải mã khóa bản quyền' };
@@ -444,6 +455,24 @@ function startLoopbackRelay() {
             remaining: Math.max(0, MAX_STRIKES - snapAfter.strikes),
             ...snapAfter,
           });
+        }
+        // Local single-use burn check: reject re-activating the same jti once already burned
+        if (check.jti && Array.isArray(secState.usedJtis) && secState.usedJtis.includes(check.jti)) {
+          secState = recordBypassStrike(
+            secState,
+            1,
+            'Khóa HWID: cố gắng kích hoạt lại khóa chỉ dùng 1 lần'
+          );
+          const snapAfter = evaluateCurrentSecurity(secState, null);
+          return sendJson(res, 403, {
+            ok: false,
+            reason: 'Khóa này đã được kích hoạt trước đó (chỉ dùng được 1 lần duy nhất).',
+            remaining: Math.max(0, MAX_STRIKES - snapAfter.strikes),
+            ...snapAfter,
+          });
+        }
+        if (check.jti) {
+          secState.usedJtis = [...new Set([...(secState.usedJtis || []), check.jti])];
         }
         secState.licenseToken = candidate;
         secState.strikes = 0;

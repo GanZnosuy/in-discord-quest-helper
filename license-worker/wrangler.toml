@@ -17,6 +17,9 @@ BANK_CODE = "MB"
 BANK_ACCOUNT = "0000000000"
 BANK_OWNER = "NGUYEN VAN A"
 
+# Public Ed25519 SPKI key (safe to keep in wrangler.toml — verify-only!)
+ED25519_PUB_SPKI_B64 = "MCowBQYDK2VwAyEAKXnseICS2jXP4JUV6RkTTwKfcC75B8tzi9Uog/KpoB0="
+
 ALLOWED_ORIGIN = "https://ganznosuy.github.io"
 RESEND_FROM = "Discord Quest Helper <noreply@yourdomain.com>"
 

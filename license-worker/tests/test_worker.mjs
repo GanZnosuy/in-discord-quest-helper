@@ -15,6 +15,7 @@ assert.ok(pubMatch, 'PUBLIC_SPKI_B64 must exist in discord_core_hook.js');
 
 const { publicKey: TEST_PUB, privateKey: TEST_PRIV } = crypto.generateKeyPairSync('ed25519');
 const TEST_PRIV_PEM = TEST_PRIV.export({ type: 'pkcs8', format: 'pem' });
+const TEST_PUB_SPKI_B64 = TEST_PUB.export({ type: 'spki', format: 'der' }).toString('base64');
 
 function createMockKV() {
   const map = new Map();
@@ -35,6 +36,7 @@ function makeEnv(overrides = {}) {
     BANK_OWNER: 'TEST OWNER',
     ALLOWED_ORIGIN: 'https://ganznosuy.github.io',
     ED25519_PRIV_PKCS8_PEM: TEST_PRIV_PEM,
+    ED25519_PUB_SPKI_B64: TEST_PUB_SPKI_B64,
     SEPAY_WEBHOOK_TOKEN: 'sepay-secret-xyz',
     ADMIN_API_KEY: 'admin-secret-999',
     ...overrides,
@@ -218,4 +220,72 @@ test('ZaloPay personal flow: create -> buyer notify-paid -> admin approve -> Ed2
   const parts = poll.licenseKey.split('.');
   const sigOk = crypto.verify(null, Buffer.from(`IDQH1.${parts[1]}`), TEST_PUB, Buffer.from(parts[2], 'base64url'));
   assert.equal(sigOk, true);
+});
+
+test('super-long unique single-use voucher keys burn globally after EXACTLY 1 activation', async () => {
+  const env = makeEnv();
+
+  // Mint 2 unbound single-use voucher keys
+  const mintRes = await worker.fetch(
+    req('/admin/issue', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer admin-secret-999' },
+      body: { hwid: 'ANY', days: 30, count: 2 },
+    }),
+    env
+  );
+  assert.equal(mintRes.status, 200);
+  const batch = await mintRes.json();
+  assert.equal(batch.keys.length, 2);
+  const k1 = batch.keys[0].licenseKey;
+  const k2 = batch.keys[1].licenseKey;
+  assert.notEqual(k1, k2, 'Every minted key must be globally unique');
+  assert.ok(k1.length >= 300, `Expected super-long key >= 300 chars, got ${k1.length}`);
+  assert.ok(k2.length >= 300, `Expected super-long key >= 300 chars, got ${k2.length}`);
+
+  // First redemption on HWID #1 succeeds and returns device-bound cert
+  const r1 = await worker.fetch(
+    req('/license/redeem', {
+      method: 'POST',
+      body: { licenseKey: k1, hwid: 'IDQH-1111-2222-3333' },
+    }),
+    env
+  );
+  assert.equal(r1.status, 200);
+  const d1 = await r1.json();
+  assert.equal(d1.burned, true);
+  assert.equal(d1.hwid, 'IDQH-1111-2222-3333');
+  const certParts = d1.activatedCert.split('.');
+  const certPayload = JSON.parse(Buffer.from(certParts[1], 'base64url').toString('utf8'));
+  assert.equal(certPayload.hwid, 'IDQH-1111-2222-3333');
+
+  // Reusing k1 on the SAME HWID fails with 409 Conflict
+  const rDupSame = await worker.fetch(
+    req('/license/redeem', {
+      method: 'POST',
+      body: { licenseKey: k1, hwid: 'IDQH-1111-2222-3333' },
+    }),
+    env
+  );
+  assert.equal(rDupSame.status, 409);
+
+  // Reusing k1 on a DIFFERENT HWID fails with 409 Conflict
+  const rDupOther = await worker.fetch(
+    req('/license/redeem', {
+      method: 'POST',
+      body: { licenseKey: k1, hwid: 'IDQH-9999-8888-7777' },
+    }),
+    env
+  );
+  assert.equal(rDupOther.status, 409);
+
+  // Second key k2 still works on another machine
+  const r2 = await worker.fetch(
+    req('/license/redeem', {
+      method: 'POST',
+      body: { licenseKey: k2, hwid: 'IDQH-9999-8888-7777' },
+    }),
+    env
+  );
+  assert.equal(r2.status, 200);
 });

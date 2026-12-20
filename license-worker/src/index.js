@@ -53,9 +53,63 @@ async function importEd25519PrivateKey(pkcs8Pem) {
   return crypto.subtle.importKey('pkcs8', der, { name: 'Ed25519' }, false, ['sign']);
 }
 
-export async function signProLicense(pkcs8Pem, hwid, plan, days, nowSecOverride = null) {
+function randomHex(byteLen) {
+  const b = new Uint8Array(byteLen);
+  crypto.getRandomValues(b);
+  return Array.from(b).map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+function randomBase64Url(byteLen) {
+  const b = new Uint8Array(byteLen);
+  crypto.getRandomValues(b);
+  return toBase64Url(b);
+}
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text || '')));
+  return Array.from(new Uint8Array(digest)).map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+async function importEd25519PublicKey(spkiB64) {
+  const cleaned = String(spkiB64 || '').replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+  const raw = atob(cleaned);
+  const der = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) der[i] = raw.charCodeAt(i);
+  return crypto.subtle.importKey('spki', der, { name: 'Ed25519' }, false, ['verify']);
+}
+
+async function verifyLicenseWithWorker(tokenStr, spkiB64) {
+  const raw = String(tokenStr || '').trim();
+  const parts = raw.split('.');
+  if (parts.length !== 3 || parts[0] !== 'IDQH1') return { valid: false, reason: 'Định dạng khóa không hợp lệ' };
+  if (!spkiB64) return { valid: false, reason: 'Máy chủ chưa cấu hình ED25519_PUB_SPKI_B64' };
+  try {
+    const pubKey = await importEd25519PublicKey(spkiB64);
+    const normSig = parts[2].replace(/-/g, '+').replace(/_/g, '/');
+    const padSig = normSig + '='.repeat((4 - (normSig.length % 4)) % 4);
+    const sigBin = atob(padSig);
+    const sigBytes = new Uint8Array(sigBin.length);
+    for (let i = 0; i < sigBin.length; i++) sigBytes[i] = sigBin.charCodeAt(i);
+    if (sigBytes.length !== 64) return { valid: false, reason: 'Chữ ký Ed25519 không hợp lệ' };
+    const ok = await crypto.subtle.verify('Ed25519', pubKey, sigBytes, new TextEncoder().encode(`IDQH1.${parts[1]}`));
+    if (!ok) return { valid: false, reason: 'Chữ ký khóa giả mạo hoặc bị sửa' };
+    const normPay = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padPay = normPay + '='.repeat((4 - (normPay.length % 4)) % 4);
+    const payStr = new TextDecoder().decode(Uint8Array.from(atob(padPay), (c) => c.charCodeAt(0)));
+    const payload = JSON.parse(payStr);
+    if (!payload || payload.v !== 1 || payload.tier !== 'PRO') return { valid: false, reason: 'Payload khóa không hợp lệ' };
+    return { valid: true, payload };
+  } catch (_) {
+    return { valid: false, reason: 'Không thể giải mã khóa bản quyền' };
+  }
+}
+
+export async function signProLicense(pkcs8Pem, hwid, plan, days, nowSecOverride = null, extra = {}) {
   const nowSec = nowSecOverride !== null ? nowSecOverride : Math.floor(Date.now() / 1000);
   const expSec = days > 0 ? nowSec + Math.round(days * 86400) : 0;
+  // Every key carries a unique 128-bit jti + 512-bit CSPRNG salt (~380+ chars total, never repeatable)
+  const jti = randomHex(16);
+  const salt = randomBase64Url(48);
   const payload = {
     v: 1,
     tier: 'PRO',
@@ -63,6 +117,10 @@ export async function signProLicense(pkcs8Pem, hwid, plan, days, nowSecOverride 
     exp: expSec,
     iat: nowSec,
     plan,
+    jti,
+    once: true,
+    salt,
+    ...extra,
   };
   const payloadB64 = toBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
   const msgBytes = new TextEncoder().encode(`IDQH1.${payloadB64}`);
@@ -70,6 +128,7 @@ export async function signProLicense(pkcs8Pem, hwid, plan, days, nowSecOverride 
   const sig = new Uint8Array(await crypto.subtle.sign('Ed25519', privKey, msgBytes));
   return {
     licenseKey: `IDQH1.${payloadB64}.${toBase64Url(sig)}`,
+    jti,
     exp: expSec,
     iat: nowSec,
   };
@@ -500,7 +559,79 @@ export default {
       return jsonResponse({ ok: true, status: 'PAID', orderCode }, 200, cors);
     }
 
-    // 4. Protected Admin Manual Key Issuer
+    // 3b. Global Single-Use Key Redemption (burns key forever after EXACTLY 1 activation)
+    if (pathname === '/license/redeem' && request.method === 'POST') {
+      const ip = String(request.headers.get('CF-Connecting-IP') || 'unknown');
+      const allowed = await checkRateLimit(env, ip);
+      if (!allowed) {
+        return jsonResponse({ ok: false, error: 'Quá nhiều yêu cầu, vui lòng thử lại sau 1 phút.' }, 429, cors);
+      }
+      const body = await readJsonSafe(request);
+      if (!body) return jsonResponse({ ok: false, error: 'Invalid JSON' }, 400, cors);
+
+      const candidate = String(body.licenseKey || '').trim();
+      const hwid = String(body.hwid || '').trim().toUpperCase();
+      if (!HWID_RE.test(hwid)) {
+        return jsonResponse({ ok: false, error: 'Mã HWID không hợp lệ.' }, 400, cors);
+      }
+
+      const check = await verifyLicenseWithWorker(candidate, env.ED25519_PUB_SPKI_B64);
+      if (!check.valid) {
+        return jsonResponse({ ok: false, error: check.reason }, 403, cors);
+      }
+      const p = check.payload;
+      if (p.hwid !== 'ANY' && p.hwid !== hwid) {
+        return jsonResponse({ ok: false, error: `Khóa này thuộc thiết bị khác (${p.hwid}).` }, 403, cors);
+      }
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (p.exp && Number(p.exp) > 0 && Number(p.exp) <= nowSec) {
+        return jsonResponse({ ok: false, error: 'Khóa Pro đã hết hạn.' }, 403, cors);
+      }
+
+      // Burn key by jti (or full key SHA-256 fallback) — strictly single-use worldwide
+      const burnId = p.jti ? `jti:${String(p.jti)}` : `hash:${await sha256Hex(candidate)}`;
+      const burnKey = `redeem:${burnId}`;
+      const alreadyUsed = await env.ORDERS.get(burnKey);
+      if (alreadyUsed) {
+        return jsonResponse(
+          { ok: false, error: 'Khóa này đã được kích hoạt trước đó (mỗi khóa chỉ dùng được 1 lần duy nhất).' },
+          409,
+          cors
+        );
+      }
+
+      // Record permanent burn (no TTL)
+      await env.ORDERS.put(
+        burnKey,
+        JSON.stringify({ hwid, plan: p.plan, burnedAt: new Date().toISOString() })
+      );
+
+      // Issue final device-bound Pro certificate for offline use on this HWID
+      const remainingDays = p.exp && Number(p.exp) > 0 ? Math.max(0.01, (Number(p.exp) - nowSec) / 86400) : 0;
+      const cert = await signProLicense(
+        env.ED25519_PRIV_PKCS8_PEM,
+        hwid,
+        String(p.plan || 'PRO'),
+        remainingDays,
+        nowSec,
+        { parentJti: p.jti || '', once: true }
+      );
+
+      return jsonResponse(
+        {
+          ok: true,
+          burned: true,
+          hwid,
+          plan: String(p.plan || 'PRO'),
+          exp: cert.exp,
+          activatedCert: cert.licenseKey,
+        },
+        200,
+        cors
+      );
+    }
+
+    // 4. Protected Admin Manual Key Issuer (supports --hwid ANY for pre-generated single-use voucher batches)
     if (pathname === '/admin/issue' && request.method === 'POST') {
       const expected = String(env.ADMIN_API_KEY || '').trim();
       const received = extractAuthToken(request);
@@ -512,11 +643,19 @@ export default {
       const hwid = String(body.hwid || '').trim().toUpperCase();
       const days = Number(body.days || 0);
       const plan = String(body.plan || (days > 0 ? `PRO_${days}D` : 'PRO_LIFETIME')).trim();
-      if (!HWID_RE.test(hwid)) {
-        return jsonResponse({ ok: false, error: 'Invalid HWID' }, 400, cors);
+      if (hwid !== 'ANY' && !HWID_RE.test(hwid)) {
+        return jsonResponse({ ok: false, error: 'Invalid HWID (use IDQH-XXXX-XXXX-XXXX or ANY)' }, 400, cors);
       }
-      const signed = await signProLicense(env.ED25519_PRIV_PKCS8_PEM, hwid, plan, days);
-      return jsonResponse({ ok: true, hwid, plan, ...signed }, 200, cors);
+      const count = Math.max(1, Math.min(20, Math.floor(Number(body.count || 1))));
+      if (count === 1) {
+        const signed = await signProLicense(env.ED25519_PRIV_PKCS8_PEM, hwid, plan, days);
+        return jsonResponse({ ok: true, hwid, plan, singleUse: true, ...signed }, 200, cors);
+      }
+      const keys = [];
+      for (let i = 0; i < count; i++) {
+        keys.push(await signProLicense(env.ED25519_PRIV_PKCS8_PEM, hwid, plan, days));
+      }
+      return jsonResponse({ ok: true, hwid, plan, singleUse: true, count, keys }, 200, cors);
     }
 
     return jsonResponse({ ok: false, error: 'Not found' }, 404, cors);

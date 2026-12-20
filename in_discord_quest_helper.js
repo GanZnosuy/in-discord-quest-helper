@@ -3255,7 +3255,38 @@
       renderUI();
       return { ok: false, locked: true, reason: state.sec.lockReason };
     }
-    const candidate = String(rawKey || '').trim();
+    const rawKeyInput = String(rawKey || '').trim();
+    let candidate = rawKeyInput;
+
+    // Global single-use redemption: when licenseEndpoint is configured, burn key once on server
+    const licEp = sponsorConfig && /^https:\/\//i.test(String(sponsorConfig.licenseEndpoint || ''))
+      ? String(sponsorConfig.licenseEndpoint).replace(/\/+$/, '')
+      : '';
+    if (licEp && typeof fetch === 'function' && !fastCfg) {
+      try {
+        const rr = await fetch(`${licEp}/license/redeem`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ licenseKey: rawKeyInput, hwid: state.sec.hwid }),
+        });
+        const rdata = await rr.json();
+        if (!rr.ok || !rdata.ok || !rdata.activatedCert) {
+          recordLocalBypassStrike(1, `Khóa HWID: nhập sai hoặc tái sử dụng khóa Pro quá ${MAX_BYPASS_STRIKES} lần`);
+          const rem = Math.max(0, MAX_BYPASS_STRIKES - state.sec.strikes);
+          state.licenseInputMsg = `❌ ${rdata.error || 'Khóa không hợp lệ hoặc đã dùng'} (còn ${rem} lần thử)`;
+          state.lastRenderSig = '';
+          renderUI();
+          return { ok: false, status: rr.status, reason: rdata.error, locked: isHwidLocked(), remaining: rem };
+        }
+        candidate = rdata.activatedCert;
+      } catch (_) {
+        state.licenseInputMsg = '⚠️ Không kết nối được máy chủ kích hoạt 1 lần. Vui lòng thử lại khi có mạng.';
+        state.lastRenderSig = '';
+        renderUI();
+        return { ok: false, reason: 'network error' };
+      }
+    }
+
     const relay = getDiscordSaysRelay();
     if (relay && typeof fetch === 'function' && !fastCfg) {
       try {
