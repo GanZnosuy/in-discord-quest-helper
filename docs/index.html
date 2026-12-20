@@ -1710,8 +1710,19 @@
         return;
       }
       if (!PAYMENT_API_BASE) {
-        try { await navigator.clipboard.writeText(hwid); } catch (_) {}
-        showErr('Thanh toán tự động đang được cấu hình. Đã sao chép mã thiết bị — vui lòng bấm "Nhận key thủ công" để liên hệ tác giả.');
+        const priceMap = { PRO_30D: 29000, PRO_90D: 69000, PRO_LIFETIME: 149000 };
+        const amt = priceMap[plan] || 149000;
+        const qrImg = document.getElementById('co-qr-img');
+        qrImg.src = './assets/zalopay-qr.jpg';
+        qrImg.style.display = 'block';
+        document.getElementById('co-amount').textContent = amt.toLocaleString('vi-VN') + 'đ';
+        document.getElementById('co-code').textContent = `${hwid} ${plan}`;
+        document.getElementById('co-bank').textContent = 'ZaloPay / VietQR • VUONG VAN AN';
+        document.getElementById('co-qr-desc').innerHTML = 'Quét mã <b>ZaloPay / Ngân hàng</b> bên dưới và ghi đúng nội dung chuyển khoản:';
+        document.getElementById('co-notify-wrap').style.display = 'none';
+        document.getElementById('co-poll-txt').innerHTML = 'Chuyển xong bấm <b>Copy nội dung CK</b> và gửi qua <a href="https://github.com/GanZnosuy/in-discord-quest-helper/issues/new" target="_blank" rel="noopener" style="color:#a5b4fc;text-decoration:underline">trang nhận key</a> để nhận khóa Pro 1 lần.';
+        try { await navigator.clipboard.writeText(`${hwid} ${plan}`); } catch (_) {}
+        showCheckoutStep('qr');
         return;
       }
       if (FB_ENABLED && !currentUser) {

@@ -7,10 +7,9 @@ compatibility_date = "2026-01-01"
 PAYMENT_MODE = "zalopay_manual"
 
 # ZaloPay personal info (used when PAYMENT_MODE = "zalopay_manual")
-# Upload your ZaloPay QR screenshot to GitHub/Imgur and paste the HTTPS link below:
-ZALOPAY_QR_URL = ""
-ZALOPAY_PHONE = "0000000000"
-ZALOPAY_OWNER = "CHU TAI KHOAN ZALOPAY"
+ZALOPAY_QR_URL = "https://ganznosuy.github.io/in-discord-quest-helper/assets/zalopay-qr.jpg"
+ZALOPAY_PHONE = ""
+ZALOPAY_OWNER = "VUONG VAN AN"
 
 # Optional bank/VietQR info (used when PAYMENT_MODE = "sepay" or if you also accept bank transfers)
 BANK_CODE = "MB"
