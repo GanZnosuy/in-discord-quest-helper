@@ -5,10 +5,10 @@
 window.IDQH_PAYMENT_API_BASE = ''; // Example: 'https://idqh-license-worker.<your-name>.workers.dev'
 
 window.IDQH_FIREBASE_CONFIG = {
-  apiKey: '',
-  authDomain: '',
-  projectId: '',
-  storageBucket: '',
-  messagingSenderId: '',
-  appId: '',
+  apiKey: 'AIzaSyBJ4y1CstzYn35iof3jgx85vtkJQWRM2VY',
+  authDomain: 'idqh-quest-helper.firebaseapp.com',
+  projectId: 'idqh-quest-helper',
+  storageBucket: 'idqh-quest-helper.firebasestorage.app',
+  messagingSenderId: '673560684795',
+  appId: '1:673560684795:web:9d3f8feee8a5a877a6285e',
 };
