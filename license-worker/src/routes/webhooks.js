@@ -19,9 +19,124 @@ import {
   readJsonSafe,
   sanitizeWebhookText,
 } from '../lib/http.js';
-import { notifyAdminOrderPending, notifyAdminUnmatchedPayment } from '../lib/notify.js';
+import { notifyAdminOrderPending, notifyAdminUnmatchedPayment, sendDiscordDM } from '../lib/notify.js';
 import { parsePhoneNotification } from '../lib/payments.js';
 import { approveOrderRecord } from './orders.js';
+
+function buildOrderCheckoutPayload(env, order, qrInfo) {
+  const amountStr = Number(order.amount || 0).toLocaleString('vi-VN') + 'đ';
+  const embed = {
+    title: `🛒 Đơn Pro #${order.code} — ${order.planLabel || order.plan}`,
+    color: 0x5865f2,
+    description: [
+      `• **Số tiền**: **${amountStr}**`,
+      `• **Nội dung chuyển khoản BẮT BUỘC**: \`${order.code}\``,
+      qrInfo.ownerLabel ? `• **Chủ tài khoản**: **${sanitizeWebhookText(qrInfo.ownerLabel, 80)}**` : null,
+      `• **Cổng**: ${sanitizeWebhookText(qrInfo.providerLabel || 'ZaloPay', 40)}`,
+      '',
+      '**Hướng dẫn thanh toán & kích hoạt:**',
+      `1. Quét mã QR ZaloPay bên dưới, chuyển đúng **${amountStr}**.`,
+      `2. Ở ô **Lời nhắn / Nội dung**, nhập chính xác mã \`${order.code}\`.`,
+      '3. Bấm nút **Tôi đã chuyển khoản** bên dưới (nếu máy chủ tự nhận thông báo ZaloPay thì Pro sẽ tự lên ngay!).',
+      '4. Sau khi duyệt xong, bot sẽ **nhắn riêng xác nhận**. Bạn mở app / web → **Đăng nhập bằng Discord** là tự có Pro (1 PC + 1 Mobile, không cần nhập HWID).',
+      '',
+      '🌐 Web đăng nhập & tải app: https://ganznosuy.github.io/in-discord-quest-helper/',
+    ].filter(Boolean).join('\n'),
+    footer: { text: 'Đơn có hiệu lực trong 30 phút · Kiểm tra bằng nút Đơn của tôi hoặc /trangthai' },
+    timestamp: new Date().toISOString(),
+  };
+  if (qrInfo.qrUrl && /^https:\/\//i.test(qrInfo.qrUrl)) {
+    embed.image = { url: qrInfo.qrUrl };
+  }
+  return {
+    embeds: [embed],
+    components: [
+      {
+        type: 1,
+        components: [
+          { type: 2, style: 3, label: 'Tôi đã chuyển khoản', emoji: { name: '✅' }, custom_id: `paid:${order.code}` },
+          { type: 2, style: 5, label: 'Mở web đăng nhập', url: 'https://ganznosuy.github.io/in-discord-quest-helper/' },
+        ],
+      },
+    ],
+  };
+}
+
+async function createAndDeliverDiscordOrder(env, store, callerId, callerName, planKey, sourceLabel, ctx, cors) {
+  const allowed = await checkRateLimit(env, `discord:${callerId}`, 'discord_buy', 5);
+  if (!allowed) {
+    return jsonResponse({ type: 4, data: { content: '⏳ Bạn tạo đơn hơi nhanh, vui lòng thử lại sau 1 phút.', flags: 64 } }, 200, cors);
+  }
+  const plan = PLANS[planKey];
+  if (!plan) {
+    return jsonResponse({ type: 4, data: { content: '⚠️ Gói không hợp lệ. Chọn PRO_30D, PRO_90D hoặc PRO_LIFETIME.', flags: 64 } }, 200, cors);
+  }
+
+  const { account } = await store.createOrUpdateAccountForIdentity({
+    provider: 'discord',
+    subject: callerId,
+    name: callerName,
+  });
+
+  let code = generateOrderCode();
+  for (let i = 0; i < 5; i++) {
+    if (!(await store.getOrder(code))) break;
+    code = generateOrderCode();
+  }
+
+  const mode = String(env.PAYMENT_MODE || 'zalopay_manual').trim().toLowerCase();
+  const order = {
+    code,
+    status: 'PENDING',
+    paymentMode: mode,
+    hwid: '',
+    plan: planKey,
+    planLabel: plan.label,
+    days: plan.days,
+    amount: plan.amount,
+    email: '',
+    accountId: account.id,
+    ownerUid: account.id,
+    ownerName: callerName,
+    discordUserId: callerId,
+    createdAt: new Date().toISOString(),
+    paidAt: null,
+    exp: 0,
+    licenseKey: '',
+  };
+  await store.saveOrder(order, PENDING_TTL_SEC);
+  await store.recordUserOrderIndex(account.id, code);
+
+  const qrInfo = buildOrderQrInfo(env, plan.amount, code);
+  const checkoutPayload = buildOrderCheckoutPayload(env, order, qrInfo);
+
+  const notice = notifyAdminOrderPending(
+    env,
+    order,
+    `Tạo từ ${sourceLabel} bởi ${callerName} (${callerId})`,
+    'Đơn mới tạo trong Discord — chờ chuyển khoản'
+  );
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(notice);
+  else await notice;
+
+  const dmSent = await sendDiscordDM(env, callerId, checkoutPayload);
+  if (dmSent) {
+    return jsonResponse(
+      {
+        type: 4,
+        data: {
+          flags: 64,
+          content: `📩 Đã tạo đơn **\`${code}\`** (${plan.label}) và gửi **mã QR ZaloPay + hướng dẫn thanh toán/đăng nhập** vào **tin nhắn riêng (DM)** của bạn!\n*(Kiểm tra hộp thư từ **IDQH Admin** ngay nhé.)*`,
+        },
+      },
+      200,
+      cors
+    );
+  }
+
+  // Fallback if user has server DMs disabled
+  return jsonResponse({ type: 4, data: { flags: 64, ...checkoutPayload } }, 200, cors);
+}
 
 export async function handleWebhookRoutes(request, env, store, pathname, _url, ip, cors, ctx) {
   // 1. POST /webhook/sepay
@@ -186,104 +301,10 @@ export async function handleWebhookRoutes(request, env, store, pathname, _url, i
       }
 
       if (cmd === 'mua') {
-        const allowed = await checkRateLimit(env, `discord:${callerId}`, 'discord_buy', 5);
-        if (!allowed) {
-          return jsonResponse({ type: 4, data: { content: '⏳ Bạn tạo đơn hơi nhanh, vui lòng thử lại sau 1 phút.', flags: 64 } }, 200, cors);
-        }
-
         const opts = Array.isArray(interaction.data.options) ? interaction.data.options : [];
         const goiOpt = opts.find((o) => o && o.name === 'goi');
         const planKey = String((goiOpt && goiOpt.value) || 'PRO_30D').trim().toUpperCase();
-        const plan = PLANS[planKey];
-        if (!plan) {
-          return jsonResponse({ type: 4, data: { content: '⚠️ Gói không hợp lệ. Chọn PRO_30D, PRO_90D hoặc PRO_LIFETIME.', flags: 64 } }, 200, cors);
-        }
-
-        const { account } = await store.createOrUpdateAccountForIdentity({
-          provider: 'discord',
-          subject: callerId,
-          name: callerName,
-        });
-
-        let code = generateOrderCode();
-        for (let i = 0; i < 5; i++) {
-          if (!(await store.getOrder(code))) break;
-          code = generateOrderCode();
-        }
-
-        const mode = String(env.PAYMENT_MODE || 'zalopay_manual').trim().toLowerCase();
-        const order = {
-          code,
-          status: 'PENDING',
-          paymentMode: mode,
-          hwid: '',
-          plan: planKey,
-          planLabel: plan.label,
-          days: plan.days,
-          amount: plan.amount,
-          email: '',
-          accountId: account.id,
-          ownerUid: account.id,
-          ownerName: callerName,
-          discordUserId: callerId,
-          createdAt: new Date().toISOString(),
-          paidAt: null,
-          exp: 0,
-          licenseKey: '',
-        };
-        await store.saveOrder(order, PENDING_TTL_SEC);
-        await store.recordUserOrderIndex(account.id, code);
-
-        const qrInfo = buildOrderQrInfo(env, plan.amount, code);
-        const amountStr = Number(plan.amount).toLocaleString('vi-VN') + 'đ';
-
-        const notice = notifyAdminOrderPending(
-          env,
-          order,
-          `Tạo từ Discord /mua bởi ${callerName} (${callerId})`,
-          'Đơn mới tạo trong Discord — chờ chuyển khoản'
-        );
-        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(notice);
-        else await notice;
-
-        const embed = {
-          title: `🛒 Đơn Pro #${code} — ${plan.label}`,
-          color: 0x5865f2,
-          description: [
-            `• **Số tiền**: **${amountStr}**`,
-            `• **Nội dung chuyển khoản BẮT BUỘC**: \`${code}\``,
-            qrInfo.ownerLabel ? `• **Chủ tài khoản**: **${sanitizeWebhookText(qrInfo.ownerLabel, 80)}**` : null,
-            `• **Cổng**: ${sanitizeWebhookText(qrInfo.providerLabel || 'ZaloPay', 40)}`,
-            '',
-            '⚠️ Chuyển **đúng mã đơn** ở nội dung để hệ thống đối soát & cấp Pro thẳng vào tài khoản Discord của bạn (không cần nhập HWID).',
-            'Sau khi chuyển xong, bấm nút **Tôi đã chuyển khoản** bên dưới.',
-          ].filter(Boolean).join('\n'),
-          footer: { text: 'Đơn có hiệu lực trong 30 phút · Kiểm tra bằng /trangthai' },
-          timestamp: new Date().toISOString(),
-        };
-        if (qrInfo.qrUrl && /^https:\/\//i.test(qrInfo.qrUrl)) {
-          embed.image = { url: qrInfo.qrUrl };
-        }
-
-        return jsonResponse(
-          {
-            type: 4,
-            data: {
-              flags: 64,
-              embeds: [embed],
-              components: [
-                {
-                  type: 1,
-                  components: [
-                    { type: 2, style: 3, label: 'Tôi đã chuyển khoản', emoji: { name: '✅' }, custom_id: `paid:${code}` },
-                  ],
-                },
-              ],
-            },
-          },
-          200,
-          cors
-        );
+        return createAndDeliverDiscordOrder(env, store, callerId, callerName, planKey, 'Discord /mua', ctx, cors);
       }
 
       if (cmd === 'trangthai') {
@@ -342,6 +363,41 @@ export async function handleWebhookRoutes(request, env, store, pathname, _url, i
 
     // MESSAGE_COMPONENT (button click)
     if (interaction.type === 3 && interaction.data && typeof interaction.data.custom_id === 'string') {
+      const buyMatch = interaction.data.custom_id.match(/^buy:(PRO_30D|PRO_90D|PRO_LIFETIME)$/);
+      if (buyMatch) {
+        if (!callerId) {
+          return jsonResponse({ type: 4, data: { content: '⚠️ Không xác định được tài khoản Discord.', flags: 64 } }, 200, cors);
+        }
+        return createAndDeliverDiscordOrder(env, store, callerId, callerName, buyMatch[1], 'Nút mua #mua-pro', ctx, cors);
+      }
+
+      if (interaction.data.custom_id === 'myorders') {
+        if (!callerId) {
+          return jsonResponse({ type: 4, data: { content: '⚠️ Không xác định được tài khoản Discord.', flags: 64 } }, 200, cors);
+        }
+        const ident = await store.findIdentity('discord', callerId);
+        const list = ident && ident.accountId ? await store.listOrdersByOwner(ident.accountId) : [];
+        if (!list || list.length === 0) {
+          return jsonResponse({ type: 4, data: { content: 'ℹ️ Bạn chưa có đơn nào. Bấm 1 trong 3 nút gói Pro bên trên để tạo đơn!', flags: 64 } }, 200, cors);
+        }
+        const statusMap = {
+          PENDING: '⏳ Chờ chuyển',
+          WAITING_CONFIRM: '🔔 Chờ duyệt',
+          UNDERPAID: '⚠️ Thiếu tiền',
+          PAID: '✅ Đã lên Pro',
+          REJECTED: '❌ Từ chối',
+        };
+        const lines = list.slice(0, 5).map((o) => {
+          const amt = Number(o.amount || 0).toLocaleString('vi-VN') + 'đ';
+          return `• \`${o.code}\` — **${o.planLabel || o.plan}** (${amt}) · ${statusMap[o.status] || o.status}`;
+        });
+        return jsonResponse(
+          { type: 4, data: { flags: 64, content: `📦 **Đơn hàng của bạn:**\n${lines.join('\n')}` } },
+          200,
+          cors
+        );
+      }
+
       const paidMatch = interaction.data.custom_id.match(/^paid:(IDQH[0-9]{6})$/);
       if (paidMatch && ORDER_CODE_RE.test(paidMatch[1])) {
         const code = paidMatch[1];

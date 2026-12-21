@@ -44,6 +44,36 @@ async function sendDiscordBotMessage(env, payload) {
   }
 }
 
+export async function sendDiscordDM(env, userId, payload) {
+  const token = String(env.DISCORD_BOT_TOKEN || '').trim();
+  const uid = String(userId || '').trim();
+  if (!token || !/^\d{15,22}$/.test(uid)) return false;
+  try {
+    const dmRes = await fetch('https://discord.com/api/v10/users/@me/channels', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bot ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ recipient_id: uid }),
+    });
+    if (!dmRes.ok) return false;
+    const dm = await dmRes.json();
+    if (!dm || !dm.id) return false;
+    const msgRes = await fetch(`https://discord.com/api/v10/channels/${dm.id}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bot ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ allowed_mentions: { parse: [] }, ...payload }),
+    });
+    return msgRes.ok;
+  } catch (_) {
+    return false;
+  }
+}
+
 async function sendDiscordWebhook(env, content) {
   const webhook = String(env.ADMIN_DISCORD_WEBHOOK || '').trim();
   if (!/^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/webhooks\//i.test(webhook)) return false;
@@ -162,6 +192,31 @@ export async function notifyOrderApproved(env, order, sourceLabel = 'Admin đã 
       to: adminEmail,
       subject: `[IDQH] Đã duyệt đơn ${safeCode} (${amountStr})`,
       text: msg.replace(/[*`]/g, ''),
+    });
+  }
+
+  if (order.discordUserId) {
+    const expTxt = order.exp === 0 ? 'Trọn đời' : new Date(order.exp * 1000).toISOString().slice(0, 10);
+    await sendDiscordDM(env, order.discordUserId, {
+      embeds: [
+        {
+          title: `✅ Đơn #${safeCode} đã được duyệt — Đã lên Pro!`,
+          color: 0x22c55e,
+          description: [
+            `• **Gói**: **${sanitizeWebhookText(order.planLabel || order.plan, 40)}**`,
+            `• **Hạn sử dụng**: **${expTxt}**`,
+            '',
+            '**Hướng dẫn kích hoạt (30 giây):**',
+            '1. Mở app **Discord Quest Helper** (PC hoặc Mobile).',
+            '2. Bấm **Đăng nhập (Google / Discord)** → chọn tài khoản **Discord này**.',
+            '3. Pro sẽ **tự động mở khóa**, không cần nhập HWID hay key!',
+            '',
+            '🌐 Web tải app & quản lý thiết bị: https://ganznosuy.github.io/in-discord-quest-helper/',
+            order.licenseKey ? `\n🔑 *Khóa dự phòng 1 lần (nếu cần nhập tay):* \`${order.licenseKey.slice(0, 120)}...\`` : '',
+          ].filter(Boolean).join('\n'),
+          timestamp: new Date().toISOString(),
+        },
+      ],
     });
   }
 
