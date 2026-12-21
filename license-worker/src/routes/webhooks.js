@@ -6,12 +6,16 @@
  */
 import { sha256Hex, timingSafeEqualStr, verifyDiscordSignature } from '../lib/crypto.js';
 import {
+  buildOrderQrInfo,
   checkRateLimit,
   extractAuthToken,
   extractOrderCode,
+  generateOrderCode,
   jsonResponse,
+  NOTIFY_COOLDOWN_MS,
   ORDER_CODE_RE,
   PENDING_TTL_SEC,
+  PLANS,
   readJsonSafe,
   sanitizeWebhookText,
 } from '../lib/http.js';
@@ -167,9 +171,216 @@ export async function handleWebhookRoutes(request, env, store, pathname, _url, i
       return jsonResponse({ type: 1 }, 200, cors);
     }
 
+    const callerUser = (interaction.member && interaction.member.user) || interaction.user || null;
+    const callerId = String((callerUser && callerUser.id) || '');
+    const callerName = sanitizeWebhookText(
+      (callerUser && (callerUser.global_name || callerUser.username)) || `discord-${callerId}`,
+      60
+    );
+
+    // APPLICATION_COMMAND (/mua, /trangthai)
+    if (interaction.type === 2 && interaction.data && typeof interaction.data.name === 'string') {
+      const cmd = interaction.data.name.toLowerCase();
+      if (!callerId) {
+        return jsonResponse({ type: 4, data: { content: '⚠️ Không xác định được tài khoản Discord.', flags: 64 } }, 200, cors);
+      }
+
+      if (cmd === 'mua') {
+        const allowed = await checkRateLimit(env, `discord:${callerId}`, 'discord_buy', 5);
+        if (!allowed) {
+          return jsonResponse({ type: 4, data: { content: '⏳ Bạn tạo đơn hơi nhanh, vui lòng thử lại sau 1 phút.', flags: 64 } }, 200, cors);
+        }
+
+        const opts = Array.isArray(interaction.data.options) ? interaction.data.options : [];
+        const goiOpt = opts.find((o) => o && o.name === 'goi');
+        const planKey = String((goiOpt && goiOpt.value) || 'PRO_30D').trim().toUpperCase();
+        const plan = PLANS[planKey];
+        if (!plan) {
+          return jsonResponse({ type: 4, data: { content: '⚠️ Gói không hợp lệ. Chọn PRO_30D, PRO_90D hoặc PRO_LIFETIME.', flags: 64 } }, 200, cors);
+        }
+
+        const { account } = await store.createOrUpdateAccountForIdentity({
+          provider: 'discord',
+          subject: callerId,
+          name: callerName,
+        });
+
+        let code = generateOrderCode();
+        for (let i = 0; i < 5; i++) {
+          if (!(await store.getOrder(code))) break;
+          code = generateOrderCode();
+        }
+
+        const mode = String(env.PAYMENT_MODE || 'zalopay_manual').trim().toLowerCase();
+        const order = {
+          code,
+          status: 'PENDING',
+          paymentMode: mode,
+          hwid: '',
+          plan: planKey,
+          planLabel: plan.label,
+          days: plan.days,
+          amount: plan.amount,
+          email: '',
+          accountId: account.id,
+          ownerUid: account.id,
+          ownerName: callerName,
+          discordUserId: callerId,
+          createdAt: new Date().toISOString(),
+          paidAt: null,
+          exp: 0,
+          licenseKey: '',
+        };
+        await store.saveOrder(order, PENDING_TTL_SEC);
+        await store.recordUserOrderIndex(account.id, code);
+
+        const qrInfo = buildOrderQrInfo(env, plan.amount, code);
+        const amountStr = Number(plan.amount).toLocaleString('vi-VN') + 'đ';
+
+        const notice = notifyAdminOrderPending(
+          env,
+          order,
+          `Tạo từ Discord /mua bởi ${callerName} (${callerId})`,
+          'Đơn mới tạo trong Discord — chờ chuyển khoản'
+        );
+        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(notice);
+        else await notice;
+
+        const embed = {
+          title: `🛒 Đơn Pro #${code} — ${plan.label}`,
+          color: 0x5865f2,
+          description: [
+            `• **Số tiền**: **${amountStr}**`,
+            `• **Nội dung chuyển khoản BẮT BUỘC**: \`${code}\``,
+            qrInfo.ownerLabel ? `• **Chủ tài khoản**: **${sanitizeWebhookText(qrInfo.ownerLabel, 80)}**` : null,
+            `• **Cổng**: ${sanitizeWebhookText(qrInfo.providerLabel || 'ZaloPay', 40)}`,
+            '',
+            '⚠️ Chuyển **đúng mã đơn** ở nội dung để hệ thống đối soát & cấp Pro thẳng vào tài khoản Discord của bạn (không cần nhập HWID).',
+            'Sau khi chuyển xong, bấm nút **Tôi đã chuyển khoản** bên dưới.',
+          ].filter(Boolean).join('\n'),
+          footer: { text: 'Đơn có hiệu lực trong 30 phút · Kiểm tra bằng /trangthai' },
+          timestamp: new Date().toISOString(),
+        };
+        if (qrInfo.qrUrl && /^https:\/\//i.test(qrInfo.qrUrl)) {
+          embed.image = { url: qrInfo.qrUrl };
+        }
+
+        return jsonResponse(
+          {
+            type: 4,
+            data: {
+              flags: 64,
+              embeds: [embed],
+              components: [
+                {
+                  type: 1,
+                  components: [
+                    { type: 2, style: 3, label: 'Tôi đã chuyển khoản', emoji: { name: '✅' }, custom_id: `paid:${code}` },
+                  ],
+                },
+              ],
+            },
+          },
+          200,
+          cors
+        );
+      }
+
+      if (cmd === 'trangthai') {
+        const opts = Array.isArray(interaction.data.options) ? interaction.data.options : [];
+        const codeOpt = opts.find((o) => o && o.name === 'ma_don');
+        const ident = await store.findIdentity('discord', callerId);
+        let order = null;
+
+        if (codeOpt && codeOpt.value) {
+          const code = String(codeOpt.value).trim().toUpperCase();
+          if (!ORDER_CODE_RE.test(code)) {
+            return jsonResponse({ type: 4, data: { content: '⚠️ Mã đơn phải có dạng `IDQH123456`.', flags: 64 } }, 200, cors);
+          }
+          const found = await store.getOrder(code);
+          if (!found) {
+            return jsonResponse({ type: 4, data: { content: `⚠️ Không tìm thấy đơn \`${code}\`.`, flags: 64 } }, 200, cors);
+          }
+          const isOwner = found.discordUserId === callerId || (ident && found.accountId === ident.accountId);
+          if (!isOwner) {
+            return jsonResponse({ type: 4, data: { content: '⛔ Đơn này không thuộc tài khoản Discord của bạn.', flags: 64 } }, 200, cors);
+          }
+          order = found;
+        } else if (ident && ident.accountId) {
+          const list = await store.listOrdersByOwner(ident.accountId);
+          order = list && list.length > 0 ? list[0] : null;
+        }
+
+        if (!order) {
+          return jsonResponse({ type: 4, data: { content: 'ℹ️ Bạn chưa có đơn nào. Gõ `/mua` để tạo đơn mới.', flags: 64 } }, 200, cors);
+        }
+
+        const amountStr = Number(order.amount || 0).toLocaleString('vi-VN') + 'đ';
+        const statusLabel = {
+          PENDING: '⏳ Chờ chuyển khoản',
+          WAITING_CONFIRM: '🔔 Đang chờ Admin duyệt',
+          UNDERPAID: '⚠️ Chuyển thiếu tiền',
+          PAID: '✅ Đã thanh toán & cấp Pro',
+          REJECTED: '❌ Đã từ chối',
+        }[order.status] || order.status;
+
+        return jsonResponse(
+          {
+            type: 4,
+            data: {
+              flags: 64,
+              content: `**Đơn \`${order.code}\`** · ${order.planLabel || order.plan} (${amountStr})\nTrạng thái: **${statusLabel}**`,
+            },
+          },
+          200,
+          cors
+        );
+      }
+
+      return jsonResponse({ type: 4, data: { content: '⚠️ Lệnh chưa được hỗ trợ.', flags: 64 } }, 200, cors);
+    }
+
     // MESSAGE_COMPONENT (button click)
     if (interaction.type === 3 && interaction.data && typeof interaction.data.custom_id === 'string') {
-      const callerId = String((interaction.member && interaction.member.user && interaction.member.user.id) || (interaction.user && interaction.user.id) || '');
+      const paidMatch = interaction.data.custom_id.match(/^paid:(IDQH[0-9]{6})$/);
+      if (paidMatch && ORDER_CODE_RE.test(paidMatch[1])) {
+        const code = paidMatch[1];
+        const order = await store.getOrder(code);
+        if (!order) {
+          return jsonResponse({ type: 4, data: { content: `⚠️ Không tìm thấy đơn \`${code}\`.`, flags: 64 } }, 200, cors);
+        }
+        const ident = callerId ? await store.findIdentity('discord', callerId) : null;
+        const isOwner = callerId && (order.discordUserId === callerId || (ident && order.accountId === ident.accountId));
+        if (!isOwner) {
+          return jsonResponse({ type: 4, data: { content: '⛔ Đơn này không thuộc tài khoản Discord của bạn.', flags: 64 } }, 200, cors);
+        }
+        if (order.status === 'PAID') {
+          return jsonResponse({ type: 4, data: { content: `✅ Đơn \`${code}\` đã được duyệt & cấp Pro rồi!`, flags: 64 } }, 200, cors);
+        }
+        if (
+          order.status === 'WAITING_CONFIRM' &&
+          order.notifiedAt &&
+          Date.now() - Date.parse(order.notifiedAt) < NOTIFY_COOLDOWN_MS
+        ) {
+          return jsonResponse({ type: 4, data: { content: `🔔 Đơn \`${code}\` đã được báo duyệt rồi, vui lòng chờ admin xác nhận.`, flags: 64 } }, 200, cors);
+        }
+
+        order.status = 'WAITING_CONFIRM';
+        order.buyerNote = `Báo chuyển từ Discord bởi ${callerName} (${callerId})`;
+        order.notifiedAt = new Date().toISOString();
+        await store.saveOrder(order, PENDING_TTL_SEC);
+
+        const notice = notifyAdminOrderPending(env, order, order.buyerNote, 'Khách bấm Đã chuyển khoản trên Discord');
+        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(notice);
+        else await notice;
+
+        return jsonResponse(
+          { type: 4, data: { content: `🔔 Đã báo Admin kiểm tra đơn \`${code}\`. Khi duyệt xong, tài khoản Discord của bạn sẽ tự động lên Pro!`, flags: 64 } },
+          200,
+          cors
+        );
+      }
+
       const allowedIds = String(env.ADMIN_DISCORD_USER_IDS || '')
         .split(',')
         .map((s) => s.trim())
