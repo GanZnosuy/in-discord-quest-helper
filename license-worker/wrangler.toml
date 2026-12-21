@@ -30,9 +30,9 @@ DEVICE_SWAP_COOLDOWN_SEC = "86400"
 CERT_TTL_DAYS = "14"
 
 # Optional Discord OAuth2 + Private Admin Approval Bot (leave blank until Discord App is created)
-DISCORD_CLIENT_ID = ""
+DISCORD_CLIENT_ID = "1584562537012404226"
 DISCORD_REDIRECT_URI = "https://idqh-license-worker.vuongvanan1904.workers.dev/auth/discord/callback"
-DISCORD_PUBLIC_KEY = ""
+DISCORD_PUBLIC_KEY = "fe6a5157b548467b6bcb7f50ebc5aa040289618436c5c3fe9a8cbf98c417d00c"
 ADMIN_CHANNEL_ID = ""
 ADMIN_DISCORD_USER_IDS = ""
 
