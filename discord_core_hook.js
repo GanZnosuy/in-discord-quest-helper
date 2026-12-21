@@ -98,6 +98,43 @@ function safeEqualStr(a, b) {
   return crypto.timingSafeEqual(ba, bb);
 }
 
+const WORKER_API_DEFAULT = 'https://idqh-license-worker.vuongvanan1904.workers.dev';
+const ALLOWED_AVATAR_RE = /^https:\/\/(?:lh[0-9a-z-]*\.googleusercontent\.com|googleusercontent\.com|cdn\.discordapp\.com)\//i;
+
+function sanitizeGoogleProfile(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const email = String(raw.email || '').trim().toLowerCase().slice(0, 160);
+  const name = String(raw.name || '').trim().slice(0, 80);
+  if (!email && !name) return null;
+  const picRaw = String(raw.picture || '').trim().slice(0, 320);
+  const picture = ALLOWED_AVATAR_RE.test(picRaw) ? picRaw : '';
+  return {
+    name: name || email,
+    email,
+    picture,
+    linkedAt: Number(raw.linkedAt || Date.now()),
+  };
+}
+
+function sanitizeDeviceAuth(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const refreshToken = String(raw.refreshToken || '').trim().slice(0, 128);
+  const accountId = String(raw.accountId || '').trim().slice(0, 64);
+  const name = String(raw.name || '').trim().slice(0, 80);
+  const email = String(raw.email || '').trim().toLowerCase().slice(0, 160);
+  const picRaw = String(raw.picture || '').trim().slice(0, 320);
+  const picture = ALLOWED_AVATAR_RE.test(picRaw) ? picRaw : '';
+  if (!refreshToken && !accountId && !name && !email) return null;
+  return {
+    accountId,
+    name: name || email || 'Tài khoản Pro',
+    email,
+    picture,
+    refreshToken,
+    linkedAt: Number(raw.linkedAt || Date.now()),
+  };
+}
+
 function computeStateMac(sealKey, dataObj) {
   const canonicalObj = {
     hwid: dataObj.hwid,
@@ -110,9 +147,9 @@ function computeStateMac(sealKey, dataObj) {
     usedJtis: Array.isArray(dataObj.usedJtis) ? dataObj.usedJtis : [],
   };
   const gp = sanitizeGoogleProfile(dataObj.googleProfile);
-  if (gp) {
-    canonicalObj.googleProfile = gp;
-  }
+  if (gp) canonicalObj.googleProfile = gp;
+  const da = sanitizeDeviceAuth(dataObj.deviceAuth);
+  if (da) canonicalObj.deviceAuth = da;
   return crypto.createHmac('sha256', sealKey).update(JSON.stringify(canonicalObj), 'utf8').digest('hex');
 }
 
@@ -129,6 +166,7 @@ function loadSealedSecurityState() {
     licenseToken: '',
     usedJtis: [],
     googleProfile: null,
+    deviceAuth: null,
   };
   let tamperDetected = false;
 
@@ -166,6 +204,10 @@ function loadSealedSecurityState() {
       if (gp && (!merged.googleProfile || gp.linkedAt > merged.googleProfile.linkedAt)) {
         merged.googleProfile = gp;
       }
+      const da = sanitizeDeviceAuth(d.deviceAuth);
+      if (da && (!merged.deviceAuth || da.linkedAt > merged.deviceAuth.linkedAt)) {
+        merged.deviceAuth = da;
+      }
     } catch (_) {
       tamperDetected = true;
     }
@@ -190,22 +232,7 @@ function loadSealedSecurityState() {
   return merged;
 }
 
-function sanitizeGoogleProfile(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const email = String(raw.email || '').trim().toLowerCase().slice(0, 160);
-  const name = String(raw.name || '').trim().slice(0, 80);
-  if (!email && !name) return null;
-  const picRaw = String(raw.picture || '').trim().slice(0, 320);
-  const picture = /^https:\/\/(?:lh[0-9a-z-]*\.googleusercontent\.com|googleusercontent\.com)\//i.test(picRaw)
-    ? picRaw
-    : '';
-  return {
-    name: name || email,
-    email,
-    picture,
-    linkedAt: Number(raw.linkedAt || Date.now()),
-  };
-}
+// (sanitizeGoogleProfile moved above computeStateMac)
 
 function saveSealedSecurityState(stateObj) {
   const { hwid, sealKey } = getMachineIdentity();
@@ -219,6 +246,7 @@ function saveSealedSecurityState(stateObj) {
     licenseToken: String(stateObj.licenseToken || ''),
     usedJtis: Array.isArray(stateObj.usedJtis) ? [...new Set(stateObj.usedJtis.map(String))].slice(-200) : [],
     googleProfile: sanitizeGoogleProfile(stateObj.googleProfile),
+    deviceAuth: sanitizeDeviceAuth(stateObj.deviceAuth),
   };
   if (clean.locked && !clean.lockReason) {
     clean.lockReason = 'Khóa HWID: vượt quá số lần thử bypass / nhập sai khóa bản quyền';
@@ -309,6 +337,7 @@ function evaluateCurrentSecurity(secState, remoteBlockedList) {
     saveSealedSecurityState(secState);
   }
   const lic = secState.locked ? { valid: false } : verifyEd25519License(secState.licenseToken, hwid);
+  const da = sanitizeDeviceAuth(secState.deviceAuth);
   return {
     hwid,
     locked: Boolean(secState.locked),
@@ -321,6 +350,8 @@ function evaluateCurrentSecurity(secState, remoteBlockedList) {
     dailyDate: secState.dailyDate,
     dailyCount: secState.dailyCount,
     googleProfile: sanitizeGoogleProfile(secState.googleProfile),
+    deviceAccount: da ? { name: da.name, email: da.email, picture: da.picture, linkedAt: da.linkedAt } : null,
+    hasRefreshToken: Boolean(da && da.refreshToken),
   };
 }
 
@@ -583,6 +614,112 @@ function startLoopbackRelay() {
 
       if (urlPath === '/sec/google-unlink') {
         secState.googleProfile = null;
+        secState = saveSealedSecurityState(secState);
+        return sendJson(res, 200, { ok: true, ...evaluateCurrentSecurity(secState, null) });
+      }
+
+      // Account-based Device Login: store verified Ed25519 cert + sealed refreshToken in main process
+      if (urlPath === '/sec/device-cert') {
+        const snapBefore = evaluateCurrentSecurity(secState, null);
+        if (snapBefore.locked) {
+          return sendJson(res, 403, { ok: false, reason: snapBefore.lockReason, ...snapBefore });
+        }
+        const cert = String((body && body.cert) || '').trim();
+        const refreshToken = String((body && body.refreshToken) || '').trim();
+        const acc = (body && body.account) || {};
+        if (cert) {
+          const check = verifyEd25519License(cert, snapBefore.hwid);
+          if (!check.valid) {
+            return sendJson(res, 403, { ok: false, reason: check.reason, ...snapBefore });
+          }
+          secState.licenseToken = cert;
+          secState.strikes = 0;
+        } else if (!fs.existsSync(LICENSE_FILE)) {
+          secState.licenseToken = '';
+        }
+        secState.deviceAuth = sanitizeDeviceAuth({
+          accountId: acc.id,
+          name: acc.name,
+          email: acc.email,
+          picture: acc.picture,
+          refreshToken,
+          linkedAt: Date.now(),
+        });
+        secState = saveSealedSecurityState(secState);
+        return sendJson(res, 200, { ok: true, ...evaluateCurrentSecurity(secState, null) });
+      }
+
+      // Main-process silent refresh (keeps refreshToken strictly out of renderer JS)
+      if (urlPath === '/sec/device-refresh') {
+        const snap = evaluateCurrentSecurity(secState, null);
+        const da = sanitizeDeviceAuth(secState.deviceAuth);
+        if (!da || !da.refreshToken) {
+          return sendJson(res, 200, { ok: false, noSession: true, ...snap });
+        }
+        const apiBaseRaw = String((body && body.apiBase) || WORKER_API_DEFAULT).trim().replace(/\/+$/, '');
+        const apiBase = /^https:\/\/idqh-license-worker\.[a-z0-9-]+\.workers\.dev$/i.test(apiBaseRaw)
+          ? apiBaseRaw
+          : WORKER_API_DEFAULT;
+        const out = await new Promise((resolve) => {
+          try {
+            const u = new URL(`${apiBase}/device/refresh`);
+            const buf = Buffer.from(JSON.stringify({ hwid: snap.hwid, refreshToken: da.refreshToken }), 'utf8');
+            const r = https.request(
+              { hostname: u.hostname, port: 443, path: u.pathname, method: 'POST', timeout: RELAY_TIMEOUT_MS, headers: { 'Content-Type': 'application/json', 'Content-Length': buf.length } },
+              (resp) => {
+                const chunks = [];
+                resp.on('data', (c) => chunks.push(c));
+                resp.on('end', () => {
+                  try { resolve({ status: resp.statusCode || 0, data: JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }); }
+                  catch (_) { resolve({ status: resp.statusCode || 0, data: {} }); }
+                });
+              }
+            );
+            r.on('error', () => resolve({ status: 0, data: {} }));
+            r.on('timeout', () => r.destroy());
+            r.write(buf);
+            r.end();
+          } catch (_) { resolve({ status: 0, data: {} }); }
+        });
+        if (out.status === 403 && out.data && out.data.revoked) {
+          secState.deviceAuth = null;
+          if (!fs.existsSync(LICENSE_FILE)) secState.licenseToken = '';
+          secState = saveSealedSecurityState(secState);
+          return sendJson(res, 200, { ok: false, revoked: true, ...evaluateCurrentSecurity(secState, null) });
+        }
+        if (out.status === 200 && out.data && out.data.ok) {
+          const nextCert = String(out.data.cert || '').trim();
+          if (nextCert) {
+            const check = verifyEd25519License(nextCert, snap.hwid);
+            if (check.valid) secState.licenseToken = nextCert;
+          } else if (!fs.existsSync(LICENSE_FILE)) {
+            secState.licenseToken = '';
+          }
+          if (out.data.account) {
+            secState.deviceAuth = sanitizeDeviceAuth({ ...da, ...out.data.account, refreshToken: da.refreshToken });
+          }
+          secState = saveSealedSecurityState(secState);
+          return sendJson(res, 200, { ok: true, ...evaluateCurrentSecurity(secState, null) });
+        }
+        return sendJson(res, 200, { ok: false, offline: true, ...evaluateCurrentSecurity(secState, null) });
+      }
+
+      if (urlPath === '/sec/device-logout') {
+        const snap = evaluateCurrentSecurity(secState, null);
+        const da = sanitizeDeviceAuth(secState.deviceAuth);
+        if (da && da.refreshToken) {
+          try {
+            const u = new URL(`${WORKER_API_DEFAULT}/device/unlink`);
+            const buf = Buffer.from(JSON.stringify({ hwid: snap.hwid, refreshToken: da.refreshToken }), 'utf8');
+            const reqOut = https.request({ hostname: u.hostname, port: 443, path: u.pathname, method: 'POST', timeout: 5000, headers: { 'Content-Type': 'application/json', 'Content-Length': buf.length } }, () => {});
+            reqOut.on('error', () => {});
+            reqOut.write(buf);
+            reqOut.end();
+          } catch (_) {}
+        }
+        secState.deviceAuth = null;
+        secState.googleProfile = null;
+        if (!fs.existsSync(LICENSE_FILE)) secState.licenseToken = '';
         secState = saveSealedSecurityState(secState);
         return sendJson(res, 200, { ok: true, ...evaluateCurrentSecurity(secState, null) });
       }

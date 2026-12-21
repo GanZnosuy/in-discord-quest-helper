@@ -22,10 +22,10 @@ if (-not (Test-Path $PrivKeyPath)) {
 }
 
 if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
-New-Item -ItemType Directory -Path "$StageDir\src" -Force | Out-Null
+New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
 Copy-Item "$WorkerDir\wrangler.toml" "$StageDir\wrangler.toml" -Force
 Copy-Item "$WorkerDir\package.json" "$StageDir\package.json" -Force
-Copy-Item "$WorkerDir\src\*" "$StageDir\src\" -Force
+Copy-Item "$WorkerDir\src" "$StageDir\src" -Recurse -Force
 
 try {
   Set-Location $StageDir

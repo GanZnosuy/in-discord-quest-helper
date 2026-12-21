@@ -2691,69 +2691,107 @@
     bar.appendChild(autoLbl);
     panel.appendChild(bar);
 
-    // 2b. Collapsible HWID & Ed25519 License Activation Drawer
+    // 2b. Account Login (Google / Discord — no manual HWID/key!) + collapsible voucher fallback
     if (state.licenseDrawerOpen && !isHwidLocked()) {
       const licBox = document.createElement('div');
-      licBox.style.cssText = 'padding:9px 10px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(88,101,242,.09);display:grid;gap:6px;font-size:11px;';
-      const hwidRow = document.createElement('div');
-      hwidRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;color:#cbd5e1;';
-      const hwidTxt = document.createElement('span');
-      hwidTxt.textContent = `HWID: ${state.sec.hwid} • Trạng thái: ${isProActive() ? 'PRO (' + state.sec.plan + ')' : 'FREE'}`;
-      const btnGroup = document.createElement('div');
-      btnGroup.style.cssText = 'display:flex;gap:5px;';
-      const copyHwidBtn = document.createElement('button');
-      copyHwidBtn.className = 'agy-qh-btn';
-      copyHwidBtn.style.cssText = 'padding:2px 7px;font-size:10px;';
-      copyHwidBtn.textContent = 'Copy HWID';
-      copyHwidBtn.addEventListener('click', () => {
-        try { navigator.clipboard.writeText(state.sec.hwid); copyHwidBtn.textContent = 'Đã copy ✓'; } catch (_) {}
-      });
-      const googleLinkBtn = document.createElement('button');
-      googleLinkBtn.className = 'agy-qh-btn';
-      googleLinkBtn.style.cssText = 'padding:2px 7px;font-size:10px;';
-      googleLinkBtn.textContent = state.sec.googleProfile ? 'Đổi Google' : 'Đăng nhập Google';
-      googleLinkBtn.title = 'Mở trình duyệt để đăng nhập Google và tự đồng bộ tên/avatar về Discord Desktop';
-      googleLinkBtn.addEventListener('click', () => {
-        startGoogleLinkFlow().catch(() => {});
-      });
-      btnGroup.append(copyHwidBtn, googleLinkBtn);
-      hwidRow.append(hwidTxt, btnGroup);
-      licBox.appendChild(hwidRow);
+      licBox.style.cssText = 'padding:9px 10px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(88,101,242,.09);display:grid;gap:7px;font-size:11px;';
 
-      if (state.sec.googleProfile) {
-        const gp = state.sec.googleProfile;
+      const activeAcc = state.sec.deviceAccount || state.sec.googleProfile;
+      if (activeAcc) {
         const gpRow = document.createElement('div');
-        gpRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 7px;border-radius:8px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.3);';
+        gpRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:8px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.3);';
         const gpLeft = document.createElement('div');
-        gpLeft.style.cssText = 'display:flex;align-items:center;gap:6px;min-width:0;color:#d1fae5;font-size:10.5px;font-weight:600;';
-        if (gp.picture) {
+        gpLeft.style.cssText = 'display:flex;align-items:center;gap:6px;min-width:0;color:#d1fae5;font-size:11px;font-weight:700;';
+        if (activeAcc.picture) {
           const av = document.createElement('img');
-          av.src = gp.picture;
+          av.src = activeAcc.picture;
           av.referrerPolicy = 'no-referrer';
-          av.style.cssText = 'width:16px;height:16px;border-radius:50%;object-fit:cover;flex-shrink:0;';
+          av.style.cssText = 'width:18px;height:18px;border-radius:50%;object-fit:cover;flex-shrink:0;';
           gpLeft.appendChild(av);
         }
         const gpTxt = document.createElement('span');
         gpTxt.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-        gpTxt.textContent = `${gp.name}${gp.email ? ' • ' + gp.email : ''}`;
+        gpTxt.textContent = `${activeAcc.name}${activeAcc.email ? ' • ' + activeAcc.email : ''}`;
         gpLeft.appendChild(gpTxt);
+
+        const acts = document.createElement('div');
+        acts.style.cssText = 'display:flex;gap:4px;flex-shrink:0;';
+        if (state.sec.hasRefreshToken) {
+          const refBtn = document.createElement('button');
+          refBtn.className = 'agy-qh-btn';
+          refBtn.style.cssText = 'padding:2px 6px;font-size:9.5px;';
+          refBtn.textContent = '↻';
+          refBtn.title = 'Đồng bộ lại quyền Pro từ tài khoản';
+          refBtn.addEventListener('click', () => { refreshDeviceSession().catch(() => {}); });
+          acts.appendChild(refBtn);
+        }
         const unBtn = document.createElement('button');
         unBtn.className = 'agy-qh-btn';
-        unBtn.style.cssText = 'padding:1px 6px;font-size:9.5px;';
+        unBtn.style.cssText = 'padding:2px 6px;font-size:9.5px;';
         unBtn.textContent = 'Đăng xuất';
-        unBtn.addEventListener('click', () => {
-          unlinkGoogleAccount().catch(() => {});
-        });
-        gpRow.append(gpLeft, unBtn);
+        unBtn.addEventListener('click', () => { unlinkGoogleAccount().catch(() => {}); });
+        acts.appendChild(unBtn);
+        gpRow.append(gpLeft, acts);
         licBox.appendChild(gpRow);
+      } else {
+        const loginRow = document.createElement('div');
+        loginRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
+        const statusSpan = document.createElement('span');
+        statusSpan.style.cssText = 'color:#cbd5e1;';
+        statusSpan.textContent = isProActive()
+          ? `👑 PRO (${state.sec.plan})`
+          : 'Đăng nhập để tự động kích hoạt Pro theo tài khoản (không cần nhập HWID)';
+        const loginBtn = document.createElement('button');
+        loginBtn.className = 'agy-qh-btn primary';
+        loginBtn.style.cssText = 'padding:5px 10px;font-size:11px;white-space:nowrap;';
+        loginBtn.textContent = '🔐 Đăng nhập (Google / Discord)';
+        loginBtn.addEventListener('click', () => { startDeviceLoginFlow().catch(() => {}); });
+        loginRow.append(statusSpan, loginBtn);
+        licBox.appendChild(loginRow);
+      }
+
+      if (state.deviceLoginCode) {
+        const codeBox = document.createElement('div');
+        codeBox.style.cssText = 'padding:7px 10px;border-radius:8px;background:rgba(88,101,242,.2);border:1px solid rgba(167,139,250,.55);display:flex;align-items:center;justify-content:space-between;gap:8px;';
+        const cTxt = document.createElement('span');
+        cTxt.style.cssText = 'color:#f5f3ff;font-size:11.5px;font-weight:800;letter-spacing:0.06em;';
+        cTxt.textContent = `Mã xác nhận: ${state.deviceLoginCode}`;
+        const cSub = document.createElement('span');
+        cSub.style.cssText = 'color:#fde68a;font-size:10px;';
+        cSub.textContent = 'Đang chờ xác nhận trên trình duyệt...';
+        codeBox.append(cTxt, cSub);
+        licBox.appendChild(codeBox);
       }
 
       if (!isProActive()) {
+        const manualDetails = document.createElement('details');
+        manualDetails.style.cssText = 'color:#94a3b8;font-size:10.5px;';
+        const sum = document.createElement('summary');
+        sum.style.cssText = 'cursor:pointer;user-select:none;';
+        sum.textContent = 'Nhập mã quà tặng / thông tin thiết bị (tùy chọn)';
+        manualDetails.appendChild(sum);
+
+        const inner = document.createElement('div');
+        inner.style.cssText = 'display:grid;gap:6px;margin-top:6px;';
+        const hwidRow = document.createElement('div');
+        hwidRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;color:#cbd5e1;font-size:10px;';
+        const hwidTxt = document.createElement('span');
+        hwidTxt.textContent = `HWID: ${state.sec.hwid}`;
+        const copyHwidBtn = document.createElement('button');
+        copyHwidBtn.className = 'agy-qh-btn';
+        copyHwidBtn.style.cssText = 'padding:2px 7px;font-size:9.5px;';
+        copyHwidBtn.textContent = 'Copy HWID';
+        copyHwidBtn.addEventListener('click', () => {
+          try { navigator.clipboard.writeText(state.sec.hwid); copyHwidBtn.textContent = 'Đã copy ✓'; } catch (_) {}
+        });
+        hwidRow.append(hwidTxt, copyHwidBtn);
+        inner.appendChild(hwidRow);
+
         const inpRow = document.createElement('div');
         inpRow.style.cssText = 'display:flex;gap:6px;';
         const licInp = document.createElement('input');
         licInp.className = 'agy-qh-inp';
-        licInp.placeholder = 'Dán khóa bản quyền Ed25519 (IDQH1....)';
+        licInp.placeholder = 'Dán mã quà tặng Ed25519 (IDQH1....)';
         licInp.style.cssText = 'flex:1;padding:5px 8px;font-size:11px;';
         const actBtn = document.createElement('button');
         actBtn.className = 'agy-qh-btn primary';
@@ -2763,13 +2801,16 @@
           activateLicenseKey(licInp.value).catch(() => {});
         });
         inpRow.append(licInp, actBtn);
-        licBox.appendChild(inpRow);
+        inner.appendChild(inpRow);
 
         const warn = document.createElement('div');
         warn.style.cssText = 'font-size:10px;color:#fca5a5;';
         const rem = Math.max(0, (state.sec.maxStrikes || 5) - (state.sec.strikes || 0));
-        warn.textContent = state.licenseInputMsg || `⚠ Bảo vệ chống bypass: còn ${rem}/${state.sec.maxStrikes || 5} lượt thử trước khi khóa HWID thiết bị.`;
-        licBox.appendChild(warn);
+        warn.textContent = state.licenseInputMsg || `⚠ Bảo vệ chống bypass: còn ${rem}/${state.sec.maxStrikes || 5} lượt thử trước khi khóa thiết bị.`;
+        inner.appendChild(warn);
+
+        manualDetails.appendChild(inner);
+        licBox.appendChild(manualDetails);
       }
       panel.appendChild(licBox);
     }
@@ -3197,61 +3238,138 @@
       state.sec.dailyCount = Math.max(state.sec.dailyCount, Math.floor(snap.dailyCount));
     }
     state.sec.googleProfile = snap.googleProfile && typeof snap.googleProfile === 'object' ? snap.googleProfile : null;
+    state.sec.deviceAccount = snap.deviceAccount && typeof snap.deviceAccount === 'object' ? snap.deviceAccount : null;
+    state.sec.hasRefreshToken = Boolean(snap.hasRefreshToken);
     if (state.sec.locked && isEngineBusy()) {
       stopAllActive().catch(() => {});
     }
   }
 
-  let googlePollTimer = null;
-  async function startGoogleLinkFlow() {
-    const relay = getDiscordSaysRelay();
-    let targetUrl = `https://ganznosuy.github.io/in-discord-quest-helper/?linkHwid=${encodeURIComponent(state.sec.hwid)}`;
-    if (relay && typeof fetch === 'function') {
-      try {
-        const r = await fetch(`${relay.url}/sec/google-link-start`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Agy-Relay-Token': relay.token },
-          body: '{}',
-        });
-        if (r && r.ok) {
-          const d = await r.json();
-          if (d && d.url) targetUrl = d.url;
-        }
-      } catch (_) {}
-    }
-    try { window.open(targetUrl, '_blank', 'noopener'); } catch (_) {}
-    if (googlePollTimer) clearInterval(googlePollTimer);
-    if (!relay || typeof fetch !== 'function') return;
-    let tries = 0;
-    const prevAt = state.sec.googleProfile ? Number(state.sec.googleProfile.linkedAt || 0) : 0;
-    googlePollTimer = setInterval(async () => {
-      tries++;
-      if (tries > 48) { clearInterval(googlePollTimer); googlePollTimer = null; return; }
-      try {
-        const sr = await fetch(`${relay.url}/sec/status`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Agy-Relay-Token': relay.token },
-          body: '{}',
-        });
-        if (!sr || !sr.ok) return;
-        const snap = await sr.json();
-        const nextAt = snap.googleProfile ? Number(snap.googleProfile.linkedAt || 0) : 0;
-        if (nextAt && nextAt !== prevAt) {
-          clearInterval(googlePollTimer);
-          googlePollTimer = null;
-          applyRelaySecuritySnapshot(snap);
-          state.lastRenderSig = '';
-          renderUI();
-        }
-      } catch (_) {}
-    }, 2500);
+  const DEFAULT_WORKER_API = 'https://idqh-license-worker.vuongvanan1904.workers.dev';
+  function getWorkerApiBase() {
+    const ep = sponsorConfig && /^https:\/\//i.test(String(sponsorConfig.licenseEndpoint || ''))
+      ? String(sponsorConfig.licenseEndpoint).replace(/\/+$/, '')
+      : '';
+    return ep || DEFAULT_WORKER_API;
   }
 
+  let devicePollTimer = null;
+  async function startDeviceLoginFlow() {
+    const apiBase = getWorkerApiBase();
+    const relay = getDiscordSaysRelay();
+    if (devicePollTimer) { clearInterval(devicePollTimer); devicePollTimer = null; }
+    state.deviceLoginCode = 'Đang tạo...';
+    state.lastRenderSig = '';
+    renderUI();
+
+    try {
+      const r = await fetch(`${apiBase}/device/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hwid: state.sec.hwid, platform: 'pc' }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok || !d.deviceCode || !d.verifyUrl) {
+        state.deviceLoginCode = '';
+        state.statusText = `⚠️ ${d.error || 'Không khởi tạo được phiên đăng nhập.'}`;
+        state.lastRenderSig = '';
+        renderUI();
+        return;
+      }
+      state.deviceLoginCode = d.userCode;
+      state.lastRenderSig = '';
+      renderUI();
+      try { window.open(d.verifyUrl, '_blank', 'noopener'); } catch (_) {}
+
+      let tries = 0;
+      devicePollTimer = setInterval(async () => {
+        tries++;
+        if (tries > 120) {
+          clearInterval(devicePollTimer);
+          devicePollTimer = null;
+          state.deviceLoginCode = '';
+          state.lastRenderSig = '';
+          renderUI();
+          return;
+        }
+        try {
+          const pr = await fetch(`${apiBase}/device/poll`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ deviceCode: d.deviceCode }),
+          });
+          if (pr.status === 410 || pr.status === 409) {
+            clearInterval(devicePollTimer);
+            devicePollTimer = null;
+            state.deviceLoginCode = '';
+            state.lastRenderSig = '';
+            renderUI();
+            return;
+          }
+          const pd = await pr.json().catch(() => ({}));
+          if (pd && pd.status === 'APPROVED') {
+            clearInterval(devicePollTimer);
+            devicePollTimer = null;
+            state.deviceLoginCode = '';
+            if (relay && typeof fetch === 'function') {
+              const sr = await fetch(`${relay.url}/sec/device-cert`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Agy-Relay-Token': relay.token },
+                body: JSON.stringify({
+                  cert: pd.cert || '',
+                  refreshToken: pd.refreshToken || '',
+                  account: pd.account || null,
+                }),
+              });
+              if (sr && sr.ok) applyRelaySecuritySnapshot(await sr.json());
+            } else {
+              state.sec.deviceAccount = pd.account || null;
+            }
+            state.statusText = pd.cert
+              ? `✓ Đã đăng nhập ${pd.account && pd.account.name ? pd.account.name : ''} — PRO đã kích hoạt!`
+              : `✓ Đã đăng nhập ${pd.account && pd.account.name ? pd.account.name : ''} (gói Free)`;
+            state.lastRenderSig = '';
+            syncQuestsFromStore();
+            renderUI();
+          }
+        } catch (_) {}
+      }, 3000);
+    } catch (_) {
+      state.deviceLoginCode = '';
+      state.statusText = '⚠️ Không kết nối được máy chủ đăng nhập.';
+      state.lastRenderSig = '';
+      renderUI();
+    }
+  }
+
+  async function refreshDeviceSession() {
+    const relay = getDiscordSaysRelay();
+    if (!relay || typeof fetch !== 'function' || !state.sec.hasRefreshToken) return;
+    try {
+      const r = await fetch(`${relay.url}/sec/device-refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Agy-Relay-Token': relay.token },
+        body: JSON.stringify({ apiBase: getWorkerApiBase() }),
+      });
+      if (r && r.ok) {
+        const snap = await r.json();
+        applyRelaySecuritySnapshot(snap);
+        state.lastRenderSig = '';
+        syncQuestsFromStore();
+        renderUI();
+      }
+    } catch (_) {}
+  }
+
+  let googlePollTimer = null;
   async function unlinkGoogleAccount() {
     const relay = getDiscordSaysRelay();
+    if (devicePollTimer) { clearInterval(devicePollTimer); devicePollTimer = null; }
+    if (googlePollTimer) { clearInterval(googlePollTimer); googlePollTimer = null; }
+    state.deviceLoginCode = '';
     if (relay && typeof fetch === 'function') {
       try {
-        const r = await fetch(`${relay.url}/sec/google-unlink`, {
+        const r = await fetch(`${relay.url}/sec/device-logout`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Agy-Relay-Token': relay.token },
           body: '{}',
@@ -3262,6 +3380,8 @@
       } catch (_) {}
     } else {
       state.sec.googleProfile = null;
+      state.sec.deviceAccount = null;
+      state.sec.hasRefreshToken = false;
     }
     state.lastRenderSig = '';
     renderUI();
@@ -3347,6 +3467,9 @@
         });
         if (r && r.ok) applyRelaySecuritySnapshot(await r.json());
       } catch (_) {}
+      if (!fastCfg && state.sec.hasRefreshToken) {
+        refreshDeviceSession().catch(() => {});
+      }
     }
     state.lastRenderSig = '';
     syncQuestsFromStore();

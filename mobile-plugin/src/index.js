@@ -710,9 +710,150 @@
     return Boolean(getSetting('hwidLocked', false) || Number(getSetting('secStrikes', 0)) >= MAX_MOBILE_STRIKES || remoteBanned);
   }
 
+  const DEFAULT_MOBILE_API = 'https://idqh-license-worker.vuongvanan1904.workers.dev';
+  function getMobileApiBase() {
+    const ep = mobileSponsor && /^https:\/\//i.test(String(mobileSponsor.licenseEndpoint || ''))
+      ? String(mobileSponsor.licenseEndpoint).replace(/\/+$/, '')
+      : '';
+    return ep || DEFAULT_MOBILE_API;
+  }
+
+  function decodeMobileCertPayload(certStr) {
+    try {
+      const parts = String(certStr || '').trim().split('.');
+      if (parts.length !== 3 || parts[0] !== 'IDQH1') return null;
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const pad = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+      const bin = typeof atob === 'function' ? atob(pad) : Buffer.from(pad, 'base64').toString('binary');
+      const obj = JSON.parse(bin);
+      if (!obj || obj.v !== 1 || obj.tier !== 'PRO') return null;
+      if (obj.hwid !== getMobileHwid()) return null;
+      if (obj.exp && Number(obj.exp) > 0 && Number(obj.exp) <= Math.floor(Date.now() / 1000)) return null;
+      return obj;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function isMobilePro() {
     checkMobileHoneypot();
-    return Boolean(runtime.verifiedPro === true && !isMobileLocked());
+    if (isMobileLocked()) return false;
+    if (runtime.verifiedPro === true) return true;
+    const cert = getSetting('mobileCert', '');
+    if (cert && decodeMobileCertPayload(cert)) return true;
+    return false;
+  }
+
+  async function refreshMobileSession() {
+    const rt = getSetting('mobileRefreshToken', '');
+    if (!rt || typeof fetch !== 'function') return;
+    try {
+      const r = await fetch(`${getMobileApiBase()}/device/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hwid: getMobileHwid(), refreshToken: rt }),
+      });
+      if (r.status === 403) {
+        setSetting('mobileCert', '');
+        setSetting('mobileRefreshToken', '');
+        setSetting('mobileAccount', null);
+        runtime.verifiedPro = false;
+        notify();
+        return;
+      }
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d && d.ok) {
+        setSetting('mobileCert', d.cert || '');
+        if (d.account) setSetting('mobileAccount', d.account);
+        runtime.verifiedPro = Boolean(d.cert && decodeMobileCertPayload(d.cert));
+        notify();
+      }
+    } catch (_) {}
+  }
+
+  async function startMobileDeviceLogin() {
+    if (typeof fetch !== 'function') return;
+    if (runtime.devicePollTimer) { clearInterval(runtime.devicePollTimer); runtime.devicePollTimer = null; }
+    runtime.deviceCodeDisplay = 'Đang tạo...';
+    notify();
+    try {
+      const apiBase = getMobileApiBase();
+      const r = await fetch(`${apiBase}/device/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hwid: getMobileHwid(), platform: 'mobile' }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok || !d.deviceCode || !d.verifyUrl) {
+        runtime.deviceCodeDisplay = '';
+        toast(d.error || 'Không tạo được mã đăng nhập');
+        notify();
+        return;
+      }
+      runtime.deviceCodeDisplay = d.userCode;
+      notify();
+      openSafeUrl(d.verifyUrl);
+
+      let tries = 0;
+      runtime.devicePollTimer = setInterval(async () => {
+        tries++;
+        if (runtime.disposed || tries > 120) {
+          clearInterval(runtime.devicePollTimer);
+          runtime.devicePollTimer = null;
+          runtime.deviceCodeDisplay = '';
+          notify();
+          return;
+        }
+        try {
+          const pr = await fetch(`${apiBase}/device/poll`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ deviceCode: d.deviceCode }),
+          });
+          if (pr.status === 410 || pr.status === 409) {
+            clearInterval(runtime.devicePollTimer);
+            runtime.devicePollTimer = null;
+            runtime.deviceCodeDisplay = '';
+            notify();
+            return;
+          }
+          const pd = await pr.json().catch(() => ({}));
+          if (pd && pd.status === 'APPROVED') {
+            clearInterval(runtime.devicePollTimer);
+            runtime.devicePollTimer = null;
+            runtime.deviceCodeDisplay = '';
+            setSetting('mobileCert', pd.cert || '');
+            setSetting('mobileRefreshToken', pd.refreshToken || '');
+            setSetting('mobileAccount', pd.account || null);
+            runtime.verifiedPro = Boolean(pd.cert && decodeMobileCertPayload(pd.cert));
+            toast(runtime.verifiedPro ? 'Đã đăng nhập — PRO đã kích hoạt!' : 'Đã đăng nhập (gói Free)');
+            notify();
+          }
+        } catch (_) {}
+      }, 3000);
+    } catch (_) {
+      runtime.deviceCodeDisplay = '';
+      toast('Không kết nối được máy chủ đăng nhập');
+      notify();
+    }
+  }
+
+  async function logoutMobileAccount() {
+    if (runtime.devicePollTimer) { clearInterval(runtime.devicePollTimer); runtime.devicePollTimer = null; }
+    const rt = getSetting('mobileRefreshToken', '');
+    if (rt && typeof fetch === 'function') {
+      fetch(`${getMobileApiBase()}/device/unlink`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hwid: getMobileHwid(), refreshToken: rt }),
+      }).catch(() => {});
+    }
+    setSetting('mobileCert', '');
+    setSetting('mobileRefreshToken', '');
+    setSetting('mobileAccount', null);
+    runtime.verifiedPro = false;
+    runtime.deviceCodeDisplay = '';
+    notify();
   }
 
   function canRunMoreToday() {
@@ -1027,6 +1168,7 @@
         const cb = () => setTick((t) => t + 1);
         runtime.listeners.add(cb);
         fetchMobileSponsor();
+        refreshMobileSession().catch(() => {});
         refreshQuests(true).catch(() => {});
         return () => { runtime.listeners.delete(cb); };
       }, []);
@@ -1132,6 +1274,31 @@
                 ? h(ActivityIndicator, { size: 'small', color: '#fff' })
                 : h(Text, { style: styles.btnTxt }, '↻ Quét')
             )
+          ),
+          // Account-based login (no manual HWID/key required)
+          h(
+            View,
+            { style: { marginTop: 10, paddingTop: 10, borderTopColor: COLORS.cardBorder, borderTopWidth: 1 } },
+            getSetting('mobileAccount', null)
+              ? h(
+                  View,
+                  { style: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
+                  h(
+                    Text,
+                    { style: { color: '#6ee7b7', fontSize: 12, fontWeight: '700', flex: 1 }, numberOfLines: 1 },
+                    `✓ ${(getSetting('mobileAccount', {}) || {}).name || 'Tài khoản'} ${isMobilePro() ? '(PRO)' : '(FREE)'}`
+                  ),
+                  h(
+                    TouchableOpacity,
+                    { style: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, backgroundColor: '#262938' }, onPress: () => logoutMobileAccount().catch(() => {}) },
+                    h(Text, { style: { color: '#cbd5e1', fontSize: 11, fontWeight: '700' } }, 'Đăng xuất')
+                  )
+                )
+              : h(
+                  TouchableOpacity,
+                  { style: { backgroundColor: '#2b325c', borderColor: '#5865f2', borderWidth: 1, borderRadius: 10, paddingVertical: 9, alignItems: 'center' }, onPress: () => startMobileDeviceLogin().catch(() => {}) },
+                  h(Text, { style: { color: '#e0e7ff', fontSize: 12.5, fontWeight: '700' } }, runtime.deviceCodeDisplay ? `Mã xác nhận: ${runtime.deviceCodeDisplay} (đang chờ...)` : '🔐 Đăng nhập tài khoản (Google / Discord)')
+                )
           )
         ),
         // Toggles card
@@ -1368,6 +1535,7 @@
     },
     onUnload() {
       runtime.disposed = true;
+      if (runtime.devicePollTimer) { clearInterval(runtime.devicePollTimer); runtime.devicePollTimer = null; }
       stopAll();
       clearAllTimers();
       runtime.listeners.clear();

@@ -23,18 +23,47 @@ ED25519_PUB_SPKI_B64 = "MCowBQYDK2VwAyEAKXnseICS2jXP4JUV6RkTTwKfcC75B8tzi9Uog/Kp
 FIREBASE_PROJECT_ID = "idqh-quest-helper"
 REQUIRE_AUTH_FOR_ORDERS = "true"
 
-ALLOWED_ORIGIN = "https://ganznosuy.github.io"
+# Device-based Account Pro limits & cert TTL
+MAX_PC_DEVICES = "1"
+MAX_MOBILE_DEVICES = "1"
+DEVICE_SWAP_COOLDOWN_SEC = "86400"
+CERT_TTL_DAYS = "14"
+
+# Optional Discord OAuth2 + Private Admin Approval Bot (leave blank until Discord App is created)
+DISCORD_CLIENT_ID = ""
+DISCORD_REDIRECT_URI = "https://idqh-license-worker.vuongvanan1904.workers.dev/auth/discord/callback"
+DISCORD_PUBLIC_KEY = ""
+ADMIN_CHANNEL_ID = ""
+ADMIN_DISCORD_USER_IDS = ""
+
+# Optional Email alerts (Resend Free: 3,000 emails/month)
+ADMIN_NOTIFY_EMAIL = ""
 RESEND_FROM = "Discord Quest Helper <noreply@yourdomain.com>"
 
-# Create KV namespace: npx wrangler kv namespace create ORDERS
+PUBLIC_SITE_URL = "https://ganznosuy.github.io/in-discord-quest-helper/"
+ALLOWED_ORIGIN = "https://ganznosuy.github.io"
+
+# KV namespace (used for rate-limits + fallback store when D1 is not bound)
 [[kv_namespaces]]
 binding = "ORDERS"
 id = "13d7b1fc5bdf42fab83591cc73e908df"
 
+# Optional Cloudflare D1 database (strongly consistent SQL — Free: 5GB):
+#   npx wrangler d1 create idqh-db
+#   npx wrangler d1 execute idqh-db --remote --file=./migrations/0001_init.sql
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "idqh-db"
+# database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
 # Store these strictly as Cloudflare Secrets (NEVER commit secrets):
 #   npx wrangler secret put ED25519_PRIV_PKCS8_PEM
 #   npx wrangler secret put ADMIN_API_KEY
-# Optional:
+# Optional secrets:
+#   npx wrangler secret put SESSION_SECRET
+#   npx wrangler secret put DISCORD_CLIENT_SECRET
+#   npx wrangler secret put DISCORD_BOT_TOKEN
+#   npx wrangler secret put PHONE_WEBHOOK_TOKEN
 #   npx wrangler secret put ADMIN_DISCORD_WEBHOOK
 #   npx wrangler secret put RESEND_API_KEY
 #   npx wrangler secret put SEPAY_WEBHOOK_TOKEN

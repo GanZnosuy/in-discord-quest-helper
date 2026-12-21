@@ -539,3 +539,287 @@ test('Firebase Google Auth RS256: protects order create/status/history & records
     clearJwksCache();
   }
 });
+
+test('Discord OAuth2 PKCE login + explicit linking + anti-takeover', async () => {
+  const origFetch = globalThis.fetch;
+  let mockDiscordUser = { id: '999000111222333444', username: 'alice_dc', global_name: 'Alice DC', email: 'alice@gmail.com', verified: true, avatar: 'abc123' };
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('discord.com/api/oauth2/token')) {
+      return new Response(JSON.stringify({ access_token: 'mock-dc-token' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (u.includes('discord.com/api/v10/users/@me')) {
+      return new Response(JSON.stringify(mockDiscordUser), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return origFetch(url);
+  };
+  try {
+    const env = makeEnv({
+      DISCORD_CLIENT_ID: '123456789012345678',
+      DISCORD_CLIENT_SECRET: 'dc-secret-test',
+      DISCORD_REDIRECT_URI: 'https://worker.test/auth/discord/callback',
+      SESSION_SECRET: 'session-secret-test-xyz',
+      REQUIRE_AUTH_FOR_ORDERS: 'true',
+    });
+
+    // 1. Start Discord OAuth with PKCE
+    const startRes = await worker.fetch(req('/auth/discord/start'), env);
+    assert.equal(startRes.status, 302);
+    const loc = new URL(startRes.headers.get('Location'));
+    assert.equal(loc.searchParams.get('code_challenge_method'), 'S256');
+    const state = loc.searchParams.get('state');
+    assert.ok(state);
+
+    // 2. Callback mints IDQHS.* session in URL hash fragment
+    const cbRes = await worker.fetch(req(`/auth/discord/callback?code=okcode&state=${encodeURIComponent(state)}`), env);
+    assert.equal(cbRes.status, 302);
+    const redirUrl = new URL(cbRes.headers.get('Location'));
+    const aliceSession = new URLSearchParams(redirUrl.hash.slice(1)).get('session');
+    assert.ok(aliceSession && aliceSession.startsWith('IDQHS.'));
+
+    // 3. GET /me returns Discord identity
+    const meRes = await (await worker.fetch(req('/me', { headers: { Authorization: `Bearer ${aliceSession}` } }), env)).json();
+    assert.equal(meRes.ok, true);
+    assert.equal(meRes.identities.length, 1);
+    assert.equal(meRes.identities[0].provider, 'discord');
+
+    // 4. Bob creates his own account and tries to hijack Alice's Discord identity -> already_linked
+    mockDiscordUser = { id: '888777666555444333', username: 'bob_dc', global_name: 'Bob DC', email: 'bob@gmail.com', verified: true, avatar: null };
+    const bobStart = await worker.fetch(req('/auth/discord/start'), env);
+    const bobState = new URL(bobStart.headers.get('Location')).searchParams.get('state');
+    const bobCb = await worker.fetch(req(`/auth/discord/callback?code=bobcode&state=${encodeURIComponent(bobState)}`), env);
+    const bobSession = new URLSearchParams(new URL(bobCb.headers.get('Location')).hash.slice(1)).get('session');
+
+    // Now Bob tries linking Alice's Discord ID onto Bob's session
+    mockDiscordUser = { id: '999000111222333444', username: 'alice_dc', global_name: 'Alice DC', email: 'alice@gmail.com', verified: true, avatar: 'abc123' };
+    const linkStart = await worker.fetch(req(`/auth/discord/start?link_session=${encodeURIComponent(bobSession)}`), env);
+    const linkState = new URL(linkStart.headers.get('Location')).searchParams.get('state');
+    const linkCb = await worker.fetch(req(`/auth/discord/callback?code=hijack&state=${encodeURIComponent(linkState)}`), env);
+    assert.match(linkCb.headers.get('Location'), /authError=already_linked/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Device-code login: auto-cert, 1-time poll consume, slot cap, swap cooldown, and revoke', async () => {
+  const { publicKey: rsaPub, privateKey: rsaPriv } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwkPub = { ...rsaPub.export({ format: 'jwk' }), kid: 'dev-kid-1', alg: 'RS256', use: 'sig' };
+  const projectId = 'idqh-dev-proj';
+  const nowSec = Math.floor(Date.now() / 1000);
+  const signFb = () => {
+    const h = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'dev-kid-1' })).toString('base64url');
+    const p = Buffer.from(JSON.stringify({
+      iss: `https://securetoken.google.com/${projectId}`, aud: projectId, sub: 'uid-pro', email: 'pro@gmail.com',
+      email_verified: true, name: 'Pro User', iat: nowSec - 5, auth_time: nowSec - 5, exp: nowSec + 3600,
+    })).toString('base64url');
+    const s = crypto.sign('RSA-SHA256', Buffer.from(`${h}.${p}`), rsaPriv).toString('base64url');
+    return `${h}.${p}.${s}`;
+  };
+
+  const origFetch = globalThis.fetch;
+  clearJwksCache();
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('securetoken@system.gserviceaccount.com')) {
+      return new Response(JSON.stringify({ keys: [jwkPub] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return origFetch(url);
+  };
+  try {
+    const env = makeEnv({
+      FIREBASE_PROJECT_ID: projectId,
+      SESSION_SECRET: 'dev-sess-secret',
+      MAX_PC_DEVICES: '1',
+      MAX_MOBILE_DEVICES: '1',
+      DEVICE_SWAP_COOLDOWN_SEC: '86400',
+      CERT_TTL_DAYS: '14',
+    });
+
+    // Exchange Firebase token -> unified session & grant Pro via voucher redeem (no HWID!)
+    const fbEx = await (await worker.fetch(req('/auth/firebase', { method: 'POST', headers: { Authorization: `Bearer ${signFb()}` } }), env)).json();
+    assert.equal(fbEx.ok, true);
+    const sess = fbEx.sessionToken;
+
+    const voucher = await (await worker.fetch(req('/admin/issue', {
+      method: 'POST', headers: { Authorization: 'Bearer admin-secret-999' }, body: { hwid: 'ANY', days: 30 },
+    }), env)).json();
+    const red = await (await worker.fetch(req('/license/redeem', {
+      method: 'POST', headers: { Authorization: `Bearer ${sess}` }, body: { licenseKey: voucher.licenseKey },
+    }), env)).json();
+    assert.equal(red.ok, true);
+    assert.equal(red.creditedAccount, true);
+    assert.equal(red.entitlement.active, true);
+
+    // PC #1 starts device login -> browser approves -> app polls once -> gets valid Ed25519 cert
+    const st1 = await (await worker.fetch(req('/device/start', { method: 'POST', body: { hwid: 'IDQH-AAAA-1111-2222', platform: 'pc' } }), env)).json();
+    assert.equal(st1.ok, true);
+    assert.match(st1.userCode, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+
+    const app1 = await worker.fetch(req('/device/approve', {
+      method: 'POST', headers: { Authorization: `Bearer ${sess}` }, body: { userCode: st1.userCode },
+    }), env);
+    assert.equal(app1.status, 200);
+
+    const poll1 = await (await worker.fetch(req('/device/poll', { method: 'POST', body: { deviceCode: st1.deviceCode } }), env)).json();
+    assert.equal(poll1.status, 'APPROVED');
+    assert.ok(poll1.cert && poll1.refreshToken);
+
+    // Verify cert Ed25519 signature & HWID
+    const cp = poll1.cert.split('.');
+    assert.equal(crypto.verify(null, Buffer.from(`IDQH1.${cp[1]}`), TEST_PUB, Buffer.from(cp[2], 'base64url')), true);
+    assert.equal(JSON.parse(Buffer.from(cp[1], 'base64url').toString('utf8')).hwid, 'IDQH-AAAA-1111-2222');
+
+    // Second poll fails 409 (consumed once!)
+    const pollDup = await worker.fetch(req('/device/poll', { method: 'POST', body: { deviceCode: st1.deviceCode } }), env);
+    assert.equal(pollDup.status, 409);
+
+    // PC #2 hits 1-PC slot limit (409)
+    const st2 = await (await worker.fetch(req('/device/start', { method: 'POST', body: { hwid: 'IDQH-BBBB-3333-4444', platform: 'pc' } }), env)).json();
+    const app2 = await worker.fetch(req('/device/approve', {
+      method: 'POST', headers: { Authorization: `Bearer ${sess}` }, body: { userCode: st2.userCode },
+    }), env);
+    assert.equal(app2.status, 409);
+
+    // Refresh works on PC #1; after removal, refresh is revoked (403) and adding PC #2 hits 24h cooldown (429)
+    const refOk = await (await worker.fetch(req('/device/refresh', {
+      method: 'POST', body: { hwid: 'IDQH-AAAA-1111-2222', refreshToken: poll1.refreshToken },
+    }), env)).json();
+    assert.equal(refOk.pro, true);
+
+    const rm = await worker.fetch(req('/me/devices/remove', {
+      method: 'POST', headers: { Authorization: `Bearer ${sess}` }, body: { hwid: 'IDQH-AAAA-1111-2222' },
+    }), env);
+    assert.equal(rm.status, 200);
+
+    const refDead = await worker.fetch(req('/device/refresh', {
+      method: 'POST', body: { hwid: 'IDQH-AAAA-1111-2222', refreshToken: poll1.refreshToken },
+    }), env);
+    assert.equal(refDead.status, 403);
+
+    const appCooldown = await worker.fetch(req('/device/approve', {
+      method: 'POST', headers: { Authorization: `Bearer ${sess}` }, body: { userCode: st2.userCode },
+    }), env);
+    assert.equal(appCooldown.status, 429);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearJwksCache();
+  }
+});
+
+test('Phone notification auto-pay webhook parses ZaloPay VN messages, deduplicates, and grants account Pro', async () => {
+  const { publicKey: rsaPub, privateKey: rsaPriv } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwkPub = { ...rsaPub.export({ format: 'jwk' }), kid: 'pay-kid-1', alg: 'RS256', use: 'sig' };
+  const projectId = 'idqh-pay-proj';
+  const nowSec = Math.floor(Date.now() / 1000);
+  const h = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'pay-kid-1' })).toString('base64url');
+  const p = Buffer.from(JSON.stringify({
+    iss: `https://securetoken.google.com/${projectId}`, aud: projectId, sub: 'uid-buyer', email: 'buyer@gmail.com',
+    email_verified: true, name: 'Buyer', iat: nowSec - 5, auth_time: nowSec - 5, exp: nowSec + 3600,
+  })).toString('base64url');
+  const fbTok = `${h}.${p}.${crypto.sign('RSA-SHA256', Buffer.from(`${h}.${p}`), rsaPriv).toString('base64url')}`;
+
+  const origFetch = globalThis.fetch;
+  clearJwksCache();
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('securetoken@system.gserviceaccount.com')) {
+      return new Response(JSON.stringify({ keys: [jwkPub] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return origFetch(url);
+  };
+  try {
+    const env = makeEnv({
+      FIREBASE_PROJECT_ID: projectId,
+      SESSION_SECRET: 'pay-sess-secret',
+      PHONE_WEBHOOK_TOKEN: 'phone-secret-123',
+      PAYMENT_MODE: 'zalopay_manual',
+    });
+
+    // Buyer creates account-based order with NO HWID!
+    const order = await (await worker.fetch(req('/order/create', {
+      method: 'POST', headers: { Authorization: `Bearer ${fbTok}` }, body: { plan: 'PRO_LIFETIME' },
+    }), env)).json();
+    assert.equal(order.ok, true);
+    assert.equal(order.amount, 149000);
+
+    // Reject bad phone webhook token (401)
+    const badTok = await worker.fetch(req('/webhook/phone-notify', {
+      method: 'POST', headers: { 'X-IDQH-Phone-Token': 'wrong' },
+      body: { app: 'vn.com.vng.zalopay', text: `Bạn vừa nhận được 149.000đ. Lời nhắn: ${order.orderCode}` },
+    }), env);
+    assert.equal(badTok.status, 401);
+
+    // Ignore outgoing notification
+    const outRes = await (await worker.fetch(req('/webhook/phone-notify', {
+      method: 'POST', headers: { 'X-IDQH-Phone-Token': 'phone-secret-123' },
+      body: { app: 'vn.com.vng.zalopay', text: `Bạn đã chuyển 149.000đ cho ${order.orderCode}` },
+    }), env)).json();
+    assert.equal(outRes.ignored, 'not_incoming');
+
+    // Valid incoming notification with lowercase glued order code -> auto PAID + Pro granted!
+    const okRes = await (await worker.fetch(req('/webhook/phone-notify', {
+      method: 'POST', headers: { 'X-IDQH-Phone-Token': 'phone-secret-123' },
+      body: { app: 'vn.com.vng.zalopay', title: 'ZaloPay', text: `Bạn vừa nhận được +149.000đ. Lời nhắn: ck${order.orderCode.toLowerCase()}`, timestamp: Date.now() },
+    }), env)).json();
+    assert.equal(okRes.status, 'PAID');
+
+    // Replay duplicate ignored
+    const dup = await (await worker.fetch(req('/webhook/phone-notify', {
+      method: 'POST', headers: { 'X-IDQH-Phone-Token': 'phone-secret-123' },
+      body: { app: 'vn.com.vng.zalopay', title: 'ZaloPay', text: `Bạn vừa nhận được +149.000đ. Lời nhắn: ck${order.orderCode.toLowerCase()}`, timestamp: Date.now() },
+    }), env)).json();
+    assert.equal(dup.duplicate, true);
+
+    // Account entitlement is now permanently active (exp=0)!
+    const me = await (await worker.fetch(req('/me', { headers: { Authorization: `Bearer ${fbTok}` } }), env)).json();
+    assert.equal(me.entitlement.active, true);
+    assert.equal(me.entitlement.exp, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearJwksCache();
+  }
+});
+
+test('Discord Interactions Ed25519 verifies signature, blocks non-admin, and approves order', async () => {
+  const { publicKey: dcPub, privateKey: dcPriv } = crypto.generateKeyPairSync('ed25519');
+  const rawPubHex = dcPub.export({ type: 'spki', format: 'der' }).subarray(-32).toString('hex');
+  const env = makeEnv({
+    DISCORD_PUBLIC_KEY: rawPubHex,
+    ADMIN_DISCORD_USER_IDS: '111222333444555666',
+    PAYMENT_MODE: 'zalopay_manual',
+  });
+
+  function sendInteraction(payloadObj, useBadSig = false) {
+    const raw = JSON.stringify(payloadObj);
+    const ts = String(Math.floor(Date.now() / 1000));
+    const sig = useBadSig
+      ? '00'.repeat(64)
+      : crypto.sign(null, Buffer.from(ts + raw), dcPriv).toString('hex');
+    return worker.fetch(new Request('https://worker.test/discord/interactions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Signature-Ed25519': sig, 'X-Signature-Timestamp': ts },
+      body: raw,
+    }), env);
+  }
+
+  // Invalid sig -> 401
+  assert.equal((await sendInteraction({ type: 1 }, true)).status, 401);
+  // Valid PING -> { type: 1 }
+  assert.equal((await (await sendInteraction({ type: 1 })).json()).type, 1);
+
+  // Create order then test non-admin vs admin button click
+  const order = await (await worker.fetch(req('/order/create', { method: 'POST', body: { plan: 'PRO_30D' } }), env)).json();
+
+  const nonAdmin = await (await sendInteraction({
+    type: 3, member: { user: { id: '999999999999999999' } }, data: { custom_id: `approve:${order.orderCode}` },
+  })).json();
+  assert.equal(nonAdmin.type, 4);
+  assert.match(nonAdmin.data.content, /không có quyền/);
+
+  const adminOk = await (await sendInteraction({
+    type: 3, member: { user: { id: '111222333444555666' } }, data: { custom_id: `approve:${order.orderCode}` },
+  })).json();
+  assert.equal(adminOk.type, 7);
+  assert.match(adminOk.data.content, /DUYỆT/);
+
+  const st = await (await worker.fetch(req(`/order/status?code=${order.orderCode}`), env)).json();
+  assert.equal(st.status, 'PAID');
+});
