@@ -7,7 +7,8 @@
 #>
 param(
     [string]$PrivateRepo = "GanZnosuy/idqh-private",
-    [string]$PublicRepo = "GanZnosuy/in-discord-quest-helper"
+    [string]$PublicRepo = "GanZnosuy/in-discord-quest-helper",
+    [switch]$Yes
 )
 
 $ErrorActionPreference = "Stop"
@@ -17,13 +18,15 @@ $StagePub = Join-Path $env:TEMP "idqh-public-pages-only"
 Write-Host ""
 Write-Host "=== CLOSED-SOURCE WEB PUBLISH ===" -ForegroundColor Magenta
 Write-Host "Private source repo : https://github.com/$PrivateRepo" -ForegroundColor Cyan
-Write-Host "Public Pages repo   : https://github.com/$PublicRepo (ONLY docs/ + minified docs/dl/)" -ForegroundColor Yellow
+Write-Host "Public Pages repo   : https://github.com/$PublicRepo (ONLY README.md + docs/ + minified docs/dl/)" -ForegroundColor Yellow
 Write-Host ""
 
-$confirm = Read-Host "Type YES to move source to private repo and publish docs/-only to public repo"
-if ($confirm -ne "YES") {
-    Write-Host "Cancelled." -ForegroundColor Gray
-    exit 0
+if (-not $Yes) {
+    $confirm = Read-Host "Type YES to move source to private repo and publish docs/-only to public repo"
+    if ($confirm -ne "YES") {
+        Write-Host "Cancelled." -ForegroundColor Gray
+        exit 0
+    }
 }
 
 # 1. Rebuild minified docs/dl/
@@ -51,11 +54,21 @@ git push private --all
 if ($LASTEXITCODE -ne 0) { throw "Failed to push branches to private repo." }
 git push private --tags
 
-# 3. Stage ONLY docs/ contents (plus .nojekyll) into a clean orphan git repo and push to public main
+# 3. Stage ONLY docs/ contents inside docs/ (matches GitHub Pages source.path="/docs") plus minimal README.md
 if (Test-Path -LiteralPath $StagePub) { Remove-Item -Recurse -Force -LiteralPath $StagePub }
-New-Item -ItemType Directory -Path $StagePub -Force | Out-Null
-Copy-Item -Path (Join-Path $RepoRoot "docs\*") -Destination $StagePub -Recurse -Force
-New-Item -ItemType File -Path (Join-Path $StagePub ".nojekyll") -Force | Out-Null
+$StageDocs = Join-Path $StagePub "docs"
+New-Item -ItemType Directory -Path $StageDocs -Force | Out-Null
+Copy-Item -Path (Join-Path $RepoRoot "docs\*") -Destination $StageDocs -Recurse -Force
+New-Item -ItemType File -Path (Join-Path $StageDocs ".nojekyll") -Force | Out-Null
+
+$pubReadme = @"
+# In-Discord Quest Helper
+
+Official website & downloads: https://ganznosuy.github.io/in-discord-quest-helper/
+
+All source code is private. Public releases and installers are served directly from the website above.
+"@
+[System.IO.File]::WriteAllText((Join-Path $StagePub "README.md"), $pubReadme, (New-Object System.Text.UTF8Encoding($false)))
 
 try {
     Set-Location $StagePub
@@ -65,7 +78,7 @@ try {
     git remote add origin "https://github.com/$PublicRepo.git"
     git push origin main --force
     if ($LASTEXITCODE -ne 0) { throw "Failed to push public docs-only repo." }
-    Write-Host "[+] Public repo now contains ONLY docs/ (minified downloads). Source safely in $PrivateRepo!" -ForegroundColor Green
+    Write-Host "[+] Public repo now contains ONLY README.md + docs/ (minified downloads). Source safely in $PrivateRepo!" -ForegroundColor Green
 } finally {
     Set-Location $RepoRoot
     if (Test-Path -LiteralPath $StagePub) { Remove-Item -Recurse -Force -LiteralPath $StagePub }
