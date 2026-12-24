@@ -132,6 +132,7 @@
   let importedVerifyKeyPromise = null;
   let devicePollTimer = null;
   let antiBusyResumeTimer = null;
+  let activeAdVideoUrl = '';
   let refreshInFlight = null;
   let enrollChain = Promise.resolve();
   let lastEnrollAt = 0;
@@ -1773,7 +1774,7 @@
       `.agy-qh-tabs{display:flex;gap:4px;padding:7px 12px;border-bottom:1px solid rgba(255,255,255,.06)}.agy-qh-tab{flex:1;text-align:center;padding:5px 4px;border-radius:7px;font-size:11.5px;font-weight:700;color:#94a3b8;cursor:pointer;background:transparent;border:none}.agy-qh-tab.active{background:rgba(88,101,242,.24);color:#fff}.agy-qh-list{flex:1;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px;max-height:48vh}.agy-qh-sim-res{display:flex;flex-direction:column;gap:6px}.agy-qh-empty{padding:26px 12px;text-align:center;color:#94a3b8;font-size:12.5px}`,
       `.agy-qh-card{padding:10px 11px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.035);display:flex;flex-direction:column;gap:6px}.agy-qh-card.running{border-color:#38bdf8;background:rgba(56,189,248,.09)}.agy-qh-card.queued{border-color:rgba(52,211,153,.45);background:rgba(16,185,129,.06)}.agy-qh-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.agy-qh-qname{font-size:12.5px;font-weight:700;color:#f8fafc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.agy-qh-sub{font-size:11px;color:#94a3b8;display:flex;gap:6px;align-items:center;flex-wrap:wrap}.agy-qh-time{margin-left:auto}.agy-qh-tag{padding:1px 6px;border-radius:5px;background:rgba(148,163,184,.16);color:#cbd5e1;font-size:10.5px;font-weight:600}.agy-qh-tag.reward{background:rgba(168,85,247,.2);color:#e9d5ff}.agy-qh-tag.warn{background:rgba(245,158,11,.18);color:#fde68a}.agy-qh-prog{height:5px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden}.agy-qh-prog>i{display:block;height:100%;background:linear-gradient(90deg,#5865f2,#38bdf8);transition:width .3s ease}`,
       `.agy-qh-hwid-locked{position:absolute;inset:42px 0 0 0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:22px;background:radial-gradient(circle at 50% 0%,rgba(239,68,68,.35),rgba(12,13,20,.98) 62%);backdrop-filter:blur(12px);border-radius:0 0 14px 14px}.agy-qh-lk-badge{font-size:11px;font-weight:900;letter-spacing:.7px;padding:4px 12px;border-radius:999px;background:#ef4444;color:#fff;margin-bottom:10px}.agy-qh-lk-title{font-size:18px;font-weight:900;color:#fecaca;margin-bottom:8px}.agy-qh-lk-sub{font-size:12px;color:#cbd5e1;max-width:330px;line-height:1.5;margin-bottom:14px}.agy-qh-lk-code{font-family:monospace;font-size:12.5px;font-weight:800;padding:8px 14px;border-radius:8px;background:rgba(0,0,0,.45);border:1px solid rgba(239,68,68,.5);color:#fca5a5;margin-bottom:12px}`,
-      `.agy-qh-adbreak-overlay{position:absolute;inset:0;z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;background:radial-gradient(circle at 50% 0%,rgba(167,139,250,.32),rgba(15,17,28,.97) 58%);backdrop-filter:blur(10px);border-radius:14px}.agy-qh-ov-crown{font-size:11px;font-weight:800;letter-spacing:.7px;padding:4px 12px;border-radius:999px;background:linear-gradient(135deg,#a78bfa,#5865f2);color:#fff;margin-bottom:10px}.agy-qh-ov-hd{font-size:19px;font-weight:900;color:#fff;line-height:1.25;margin-bottom:6px}.agy-qh-ov-sub{font-size:12px;color:#cbd5e1;max-width:340px;line-height:1.45;margin-bottom:12px}.agy-qh-ov-perks{width:100%;max-width:330px;text-align:left;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:9px 12px;margin-bottom:14px;font-size:11.5px;color:#e2e8f0;line-height:1.6;white-space:pre-line}.agy-qh-ad-count{font-size:44px;font-weight:900;line-height:1;color:#fde68a;margin-bottom:6px}.agy-qh-ov-bar{width:100%;max-width:330px;height:8px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden;margin-bottom:14px}.agy-qh-ad-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#5865f2,#a78bfa,#34d399);transition:width .4s linear}.agy-qh-ov-note,.agy-qh-ad-wait{font-size:11px;color:#94a3b8}.agy-qh-ov-note{margin-bottom:12px}`,
+      `.agy-qh-adbreak-overlay{position:absolute;inset:0;z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px 20px;background:radial-gradient(circle at 50% 0%,rgba(29,185,84,.28),rgba(88,101,242,.22) 38%,rgba(12,14,24,.97) 72%);backdrop-filter:blur(10px);border-radius:14px}.agy-qh-ad-vid-wrap{position:relative;width:100%;max-width:340px;aspect-ratio:16/9;border-radius:12px;overflow:hidden;border:1px solid rgba(29,185,84,.45);box-shadow:0 10px 28px rgba(0,0,0,.45);margin-bottom:10px;background:#0b0d17}.agy-qh-ad-vid{width:100%;height:100%;object-fit:cover;display:block}.agy-qh-ad-mute{position:absolute;top:7px;right:7px;z-index:2;border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:3px 9px;background:rgba(11,13,23,.72);color:#fff;font-size:10.5px;font-weight:700;cursor:pointer}.agy-qh-ov-crown{font-size:11px;font-weight:800;letter-spacing:.7px;padding:4px 12px;border-radius:999px;background:linear-gradient(135deg,#1db954,#5865f2);color:#fff;margin-bottom:8px}.agy-qh-ov-hd{font-size:18px;font-weight:900;color:#fff;line-height:1.25;margin-bottom:6px}.agy-qh-ov-sub{font-size:12px;color:#cbd5e1;max-width:340px;line-height:1.45;margin-bottom:10px}.agy-qh-ov-perks{width:100%;max-width:330px;text-align:left;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:9px 12px;margin-bottom:12px;font-size:11.5px;color:#e2e8f0;line-height:1.6;white-space:pre-line}.agy-qh-ad-count{font-size:38px;font-weight:900;line-height:1;color:#fde68a;margin-bottom:6px}.agy-qh-ov-bar{width:100%;max-width:330px;height:8px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden;margin-bottom:10px}.agy-qh-ad-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#1db954,#a78bfa,#34d399);transition:width .4s linear}.agy-qh-ov-note,.agy-qh-ad-wait{font-size:11px;color:#94a3b8}.agy-qh-ov-note{margin-bottom:10px}`,
       `.agy-qh-ad{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-top:1px solid rgba(255,255,255,.07);background:linear-gradient(90deg,rgba(88,101,242,.12),rgba(168,85,247,.08));font-size:11px;color:#cbd5e1}.agy-qh-ad-l{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden}.agy-qh-ad-tag{flex-shrink:0;font-size:9.5px;font-weight:800;letter-spacing:.4px;padding:1px 5px;border-radius:4px;background:rgba(168,85,247,.28);color:#e9d5ff;border:1px solid rgba(192,132,252,.35)}.agy-qh-ft{padding:8px 12px;border-top:1px solid rgba(255,255,255,.07);font-size:11px;color:#94a3b8;display:flex;justify-content:space-between;align-items:center;gap:8px;background:rgba(0,0,0,.22)}.agy-qh-inp{width:100%;padding:7px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:rgba(0,0,0,.35);color:#fff;font:inherit;font-size:12px;outline:none;box-sizing:border-box}.agy-qh-inp.sm{flex:1;padding:5px 8px;font-size:11px}.agy-qh-inp:focus{border-color:#818cf8}@keyframes agyQPulse{from{opacity:.45;transform:scale(.9)}to{opacity:1;transform:scale(1.15)}}`,
     ].join('\n');
     if (st.textContent !== css) st.textContent = css;
@@ -2059,11 +2060,40 @@
     if (state.adBreak && !proOn) {
       const pctDone = Math.min(100, Math.round((((state.adBreak.totalSec || 15) - state.adBreak.remainingSec) / Math.max(1, state.adBreak.totalSec || 15)) * 100));
       const fill = h('div', 'agy-qh-ad-fill'); fill.style.width = `${pctDone}%`;
+      let mediaEl;
+      if (state.adBreak.videoUrl) {
+        const vid = h('video', 'agy-qh-ad-vid');
+        vid.src = state.adBreak.videoUrl;
+        vid.autoplay = true;
+        vid.playsInline = true;
+        vid.volume = 0.85;
+        vid.muted = Boolean(state.adBreak.muted);
+        const muteBtn = btn('agy-qh-ad-mute', vid.muted ? '🔇 Bật tiếng' : '🔊 Tắt tiếng', () => {
+          vid.muted = !vid.muted;
+          if (state.adBreak) state.adBreak.muted = vid.muted;
+          muteBtn.textContent = vid.muted ? '🔇 Bật tiếng' : '🔊 Tắt tiếng';
+          if (!vid.muted && typeof vid.play === 'function') vid.play().catch(() => {});
+        });
+        if (typeof vid.play === 'function') {
+          const pp = vid.play();
+          if (pp && typeof pp.catch === 'function') {
+            pp.catch(() => {
+              vid.muted = true;
+              if (state.adBreak) state.adBreak.muted = true;
+              muteBtn.textContent = '🔇 Bật tiếng';
+              try { const retry = vid.play(); if (retry && typeof retry.catch === 'function') retry.catch(() => {}); } catch (_) {}
+            });
+          }
+        }
+        mediaEl = h('div', 'agy-qh-ad-vid-wrap', null, vid, muteBtn);
+      } else {
+        mediaEl = h('div', 'agy-qh-ov-perks', '✓ Không giới hạn quest/ngày (Free: 5/ngày)\n✓ Tự động Mốc Activity (700 Orbs/quest)\n✓ Tắt 100% quảng cáo & không chờ 15s');
+      }
       panel.appendChild(h('div', 'agy-qh-adbreak-overlay', null,
-        h('div', 'agy-qh-ov-crown', '👑 QUẢNG CÁO • NÂNG CẤP PRO'),
+        h('div', 'agy-qh-ov-crown', '🎧 QUẢNG CÁO • NÂNG CẤP PRO'),
         h('div', 'agy-qh-ov-hd', state.adBreak.headline || DEFAULT_SPONSOR.interstitial.headline),
-        h('div', 'agy-qh-ov-sub', state.adBreak.subtext || DEFAULT_SPONSOR.interstitial.subtext),
-        h('div', 'agy-qh-ov-perks', '✓ Không giới hạn quest/ngày (Free: 5/ngày)\n✓ Tự động Mốc Activity (700 Orbs/quest)\n✓ Tắt 100% quảng cáo & không chờ 15s'),
+        state.adBreak.videoUrl ? null : h('div', 'agy-qh-ov-sub', state.adBreak.subtext || DEFAULT_SPONSOR.interstitial.subtext),
+        mediaEl,
         h('div', 'agy-qh-ad-count', `${state.adBreak.remainingSec}s`),
         h('div', 'agy-qh-ov-bar', null, fill),
         h('div', 'agy-qh-ov-note', `Đang tạm dừng: ${state.adBreak.questName}`),
@@ -2474,6 +2504,31 @@
     return isProActive() || getDailyQuestCount() + state.activeTasks.size + totalQueuedCount() < getFreeDailyLimit();
   }
 
+  function cleanupAdVideo() {
+    if (activeAdVideoUrl) {
+      try { if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(activeAdVideoUrl); } catch (_) {}
+      activeAdVideoUrl = '';
+    }
+  }
+
+  async function loadAdVideoBlobUrl() {
+    const relay = getDiscordSaysRelay();
+    if (!relay || typeof fetch !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return '';
+    try {
+      const res = await withTimeout(
+        fetch(`${relay.url}/ad/video`, { method: 'POST', headers: { 'X-Agy-Relay-Token': relay.token } }),
+        8000,
+        'ad/video'
+      );
+      if (!res || !res.ok || typeof res.blob !== 'function') return '';
+      const blob = await res.blob();
+      if (!blob || blob.size < 16) return '';
+      return URL.createObjectURL(blob);
+    } catch (_) {
+      return '';
+    }
+  }
+
   async function maybeRunAdBreak(questName, isCancelled) {
     if (isProActive() || isHwidLocked() || state.disposed || (isCancelled && isCancelled())) return false;
     const cfg = (sponsorConfig && sponsorConfig.interstitial) || DEFAULT_SPONSOR.interstitial;
@@ -2483,6 +2538,7 @@
     const cooldownMs = fastCfg && typeof fastCfg.adBreakCooldownMs === 'number' ? fastCfg.adBreakCooldownMs : Math.max(10, Number(cfg.cooldownSec ?? 120)) * 1000;
     if (Date.now() - state.lastAdBreakAt < cooldownMs || Math.random() >= chance) return false;
 
+    cleanupAdVideo();
     state.lastAdBreakAt = Date.now();
     const waitMs = fastCfg && typeof fastCfg.adBreakWaitMs === 'number' ? fastCfg.adBreakWaitMs : Math.max(15, Number(cfg.waitSec ?? 15)) * 1000;
     const totalSec = Math.max(1, Math.ceil(waitMs / 1000));
@@ -2490,12 +2546,26 @@
     let leftMs = waitMs;
     state.adBreak = {
       questName, remainingSec: totalSec, totalSec,
+      videoUrl: '', muted: false,
       headline: cfg.headline || DEFAULT_SPONSOR.interstitial.headline,
       subtext: cfg.subtext || DEFAULT_SPONSOR.interstitial.subtext,
       url: ALLOWED_SPONSOR_URL_RE.test(String(cfg.url || '')) ? String(cfg.url) : DEFAULT_SPONSOR.interstitial.url,
     };
     state.statusText = `👑 Tạm dừng quảng cáo Pro (${totalSec}s) — Nâng cấp để không chờ`;
     state.lastRenderSig = ''; renderUI();
+
+    if (!fastCfg || fastCfg.enableAdVideo === true) {
+      loadAdVideoBlobUrl().then((blobUrl) => {
+        if (!blobUrl) return;
+        if (!state.adBreak || state.disposed || isProActive()) {
+          try { if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(blobUrl); } catch (_) {}
+          return;
+        }
+        activeAdVideoUrl = blobUrl;
+        state.adBreak.videoUrl = blobUrl;
+        state.lastRenderSig = ''; renderUI();
+      }).catch(() => {});
+    }
 
     while (leftMs > 0 && !state.disposed && !(isCancelled && isCancelled()) && !isProActive()) {
       const slice = Math.min(stepMs, leftMs);
@@ -2513,6 +2583,7 @@
         }
       }
     }
+    cleanupAdVideo();
     state.adBreak = null; state.lastRenderSig = ''; renderUI();
     return true;
   }
@@ -2655,6 +2726,7 @@
     if (state.disposed) return;
     state.disposed = true; state.queueAbort = true;
     clearDevicePollTimer();
+    cleanupAdVideo();
     if (antiBusyResumeTimer !== null) { clearTimeout(antiBusyResumeTimer); antiBusyResumeTimer = null; }
     if (state.bootTimer !== null) { clearTimeout(state.bootTimer); state.bootTimer = null; }
     if (state.uiTimer !== null) { clearInterval(state.uiTimer); state.uiTimer = null; }

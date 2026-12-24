@@ -1,0 +1,14 @@
+{
+  "name": "idqh-remotion-ad",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "render": "remotion render src/index.ts SpotifyProAd out.mp4 --codec=h264 --crf=26 --audio-codec=aac --audio-bitrate=96k"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.290",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.290"
+  }
+}

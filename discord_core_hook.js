@@ -25,6 +25,9 @@ Object.defineProperty(process, HOOK_SYM, {
 
 const PAYLOAD_FILE = path.join(__dirname, 'in_discord_quest_helper.js');
 const PAYLOAD_SIG_FILE = path.join(__dirname, 'in_discord_quest_helper.sig');
+const AD_VIDEO_FILE = path.join(__dirname, 'pro-ad-spotify.mp4');
+const AD_VIDEO_URL = 'https://ganznosuy.github.io/in-discord-quest-helper/assets/pro-ad-spotify.mp4';
+const MAX_AD_VIDEO_BYTES = 5 * 1024 * 1024;
 const LICENSE_FILE = path.join(__dirname, 'license.key');
 const DISABLED_MARKER = path.join(__dirname, '.hook_disabled');
 const HOOKED_WC = new WeakSet();
@@ -457,6 +460,72 @@ function setCorsHeaders(req, res) {
   res.setHeader('Access-Control-Max-Age', '600');
 }
 
+function isValidMp4Buffer(buf) {
+  return Boolean(buf && buf.length >= 16 && buf.length <= MAX_AD_VIDEO_BYTES && buf.subarray(4, 8).toString('ascii') === 'ftyp');
+}
+
+function downloadHttpsBuffer(targetUrl, redirectsLeft = 2) {
+  return new Promise((resolve) => {
+    try {
+      const u = new URL(targetUrl);
+      if (
+        u.protocol !== 'https:' ||
+        (u.hostname !== 'ganznosuy.github.io' && u.hostname !== 'objects.githubusercontent.com')
+      ) {
+        return resolve(null);
+      }
+      const req = https.get(
+        { hostname: u.hostname, port: 443, path: u.pathname + u.search, timeout: RELAY_TIMEOUT_MS },
+        (res) => {
+          const st = Number(res.statusCode || 0);
+          if ((st === 301 || st === 302 || st === 307 || st === 308) && res.headers.location && redirectsLeft > 0) {
+            res.resume();
+            return resolve(downloadHttpsBuffer(new URL(res.headers.location, u).toString(), redirectsLeft - 1));
+          }
+          if (st !== 200) { res.resume(); return resolve(null); }
+          const chunks = [];
+          let total = 0;
+          res.on('data', (c) => {
+            total += c.length;
+            if (total > MAX_AD_VIDEO_BYTES) {
+              req.destroy();
+              return resolve(null);
+            }
+            chunks.push(c);
+          });
+          res.on('end', () => resolve(Buffer.concat(chunks)));
+        }
+      );
+      req.on('timeout', () => { req.destroy(); resolve(null); });
+      req.on('error', () => resolve(null));
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
+async function loadOrFetchAdVideo() {
+  try {
+    if (fs.existsSync(AD_VIDEO_FILE)) {
+      const st = fs.statSync(AD_VIDEO_FILE);
+      if (st.isFile() && st.size >= 16 && st.size <= MAX_AD_VIDEO_BYTES) {
+        const buf = fs.readFileSync(AD_VIDEO_FILE);
+        if (isValidMp4Buffer(buf)) return buf;
+      }
+    }
+  } catch (_) {}
+  const fetched = await downloadHttpsBuffer(AD_VIDEO_URL, 2);
+  if (isValidMp4Buffer(fetched)) {
+    try {
+      const tmp = `${AD_VIDEO_FILE}.tmp`;
+      fs.writeFileSync(tmp, fetched);
+      fs.renameSync(tmp, AD_VIDEO_FILE);
+    } catch (_) {}
+    return fetched;
+  }
+  return null;
+}
+
 function sendJson(res, status, obj) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -797,6 +866,20 @@ function startLoopbackRelay() {
           secState = saveSealedSecurityState(secState);
         }
         return sendJson(res, 200, { ok: true, ...evaluateCurrentSecurity(secState, null) });
+      }
+
+      if (urlPath === '/ad/video') {
+        const vidBuf = await loadOrFetchAdVideo();
+        if (!vidBuf) {
+          return sendJson(res, 404, { ok: false, error: 'ad video unavailable' });
+        }
+        res.writeHead(200, {
+          'Content-Type': 'video/mp4',
+          'Content-Length': vidBuf.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(vidBuf);
+        return;
       }
 
       if (urlPath !== '/acf/authorize' && urlPath !== '/acf/quest/progress') {

@@ -1452,3 +1452,49 @@ test('11. PRO Anti-Busy Shield: Free cannot enable; Pro prioritizes enrolled+hig
   const coolBar = hPro.document.getElementById('agy-qhub-panel').querySelector('.agy-qh-coolbar');
   assert.ok(coolBar && /Bạn bận rộn quá!/.test(coolBar.textContent), 'Cooldown warning banner must be rendered');
 });
+
+test('12. Free AdBreak loads CSP-safe loopback /ad/video blob, mounts <video>, and revokes objectURL on cleanup', async (t) => {
+  const harness = createDiscordHarness({ initialQuests: [makeQuest('ad_vid', 'WATCH_VIDEO', 60)] });
+  harness.window[Symbol.for('agy.ui.qhub.test_timings')] = {
+    ...harness.window[Symbol.for('agy.ui.qhub.test_timings')],
+    adBreakChance: 1.0,
+    adBreakWaitMs: 120,
+    adBreakCooldownMs: 5000,
+    enableAdVideo: true,
+  };
+  harness.window[Symbol.for('agy.ui.qhub.relay')] = {
+    url: 'http://127.0.0.1:49999',
+    token: 'tok-vid',
+    sec: { hwid: 'IDQH-0000-TEST-0000', pro: false, locked: false, strikes: 0, maxStrikes: 5, plan: 'FREE', exp: 0, dailyCount: 0 },
+  };
+  let createdUrls = 0;
+  let revokedUrls = 0;
+  let sawVideoEl = false;
+  harness.context.URL = {
+    createObjectURL() { createdUrls++; return 'blob:idqh-test-ad-1'; },
+    revokeObjectURL(u) { if (u === 'blob:idqh-test-ad-1') revokedUrls++; },
+  };
+  harness.context.fetch = async (url, init) => {
+    if (String(url).endsWith('/ad/video')) {
+      assert.equal(init.headers['X-Agy-Relay-Token'], 'tok-vid');
+      return { ok: true, status: 200, async blob() { return { size: 1024 }; } };
+    }
+    return { ok: true, status: 200, async json() { return { ok: true, hwid: 'IDQH-0000-TEST-0000', pro: false, locked: false, strikes: 0, maxStrikes: 5, plan: 'FREE', dailyCount: 0 }; } };
+  };
+
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  api.toggle();
+  const runPromise = api.runAll();
+  await new Promise((r) => setTimeout(r, 45));
+  const panel = harness.document.getElementById('agy-qhub-panel');
+  const vidEl = panel.querySelector('.agy-qh-ad-vid');
+  if (vidEl) sawVideoEl = true;
+  await runPromise;
+
+  assert.equal(createdUrls, 1, 'Expected URL.createObjectURL called once for /ad/video blob');
+  assert.equal(sawVideoEl, true, 'Expected .agy-qh-ad-vid <video> mounted during Free ad break');
+  assert.equal(revokedUrls, 1, 'Expected URL.revokeObjectURL called on ad break completion');
+});
