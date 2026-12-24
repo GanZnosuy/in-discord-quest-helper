@@ -26,6 +26,8 @@ Object.defineProperty(process, HOOK_SYM, {
 const PAYLOAD_FILE = path.join(__dirname, 'in_discord_quest_helper.js');
 const LICENSE_FILE = path.join(__dirname, 'license.key');
 const DISABLED_MARKER = path.join(__dirname, '.hook_disabled');
+const DEV_MODE_MARKER = path.join(__dirname, '.dev_mode');
+const PAYLOAD_SHA256 = 'da30aa36b898981fe0ebf0a373b48574650c932560262f8a3d7fae4c79af6752';
 const HOOKED_WC = new WeakSet();
 const NUMERIC_ID = /^\d+$/;
 const MAX_BODY_BYTES = 65536;
@@ -809,14 +811,34 @@ function startLoopbackRelay() {
   return relayInfo;
 }
 
+function isDevMode() {
+  try {
+    return fs.existsSync(DEV_MODE_MARKER);
+  } catch (_) {
+    return false;
+  }
+}
+
+function verifyPayloadIntegrity(code) {
+  if (isDevMode()) return true;
+  if (!PAYLOAD_SHA256) return true;
+  const normalized = String(code || '').replace(/\r\n/g, '\n');
+  const actual = crypto.createHash('sha256').update(normalized, 'utf8').digest('hex');
+  return safeEqualStr(actual, PAYLOAD_SHA256);
+}
+
 function readPayloadCached(cb) {
   fs.stat(PAYLOAD_FILE, (stErr, st) => {
     if (stErr || !st || !st.isFile()) return cb(null);
     if (payloadCache.code && payloadCache.mtimeMs === st.mtimeMs) {
-      return cb(payloadCache.code);
+      return cb(verifyPayloadIntegrity(payloadCache.code) ? payloadCache.code : null);
     }
     fs.readFile(PAYLOAD_FILE, 'utf8', (rdErr, code) => {
       if (rdErr || !code) return cb(null);
+      if (!verifyPayloadIntegrity(code)) {
+        payloadCache = { mtimeMs: -1, code: '' };
+        return cb(null);
+      }
       payloadCache = { mtimeMs: st.mtimeMs, code };
       cb(code);
     });

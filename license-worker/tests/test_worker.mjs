@@ -823,3 +823,22 @@ test('Discord Interactions Ed25519 verifies signature, blocks non-admin, and app
   const st = await (await worker.fetch(req(`/order/status?code=${order.orderCode}`), env)).json();
   assert.equal(st.status, 'PAID');
 });
+
+test('GET /config returns Ed25519-signed runtime configuration verifiable by public key', async () => {
+  const env = makeEnv({ FREE_DAILY_LIMIT: '5', MAX_BYPASS_STRIKES: '5' });
+  const res = await worker.fetch(req('/config'), env);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.ok, true);
+  assert.equal(data.config.freeDailyLimit, 5);
+  assert.equal(data.signature.alg, 'Ed25519');
+  const sigOk = crypto.verify(
+    null,
+    Buffer.from(`IDQHC.${data.signature.payload}`),
+    TEST_PUB,
+    Buffer.from(data.signature.sig, 'base64url')
+  );
+  assert.equal(sigOk, true, 'Config signature must verify with Ed25519 public key');
+  const decoded = JSON.parse(Buffer.from(data.signature.payload, 'base64url').toString('utf8'));
+  assert.equal(decoded.freeDailyLimit, 5);
+});

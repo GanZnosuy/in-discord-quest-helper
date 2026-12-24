@@ -219,3 +219,12 @@ export async function verifyDiscordSignature(publicKeyHex, signatureHex, timesta
     return false;
   }
 }
+
+export async function signConfigPayload(pkcs8Pem, configObj) {
+  const privKey = await importEd25519PrivateKey(pkcs8Pem);
+  const payloadB64 = toBase64Url(new TextEncoder().encode(JSON.stringify(configObj)));
+  const sigBytes = new Uint8Array(
+    await crypto.subtle.sign('Ed25519', privKey, new TextEncoder().encode(`IDQHC.${payloadB64}`))
+  );
+  return { payload: payloadB64, sig: toBase64Url(sigBytes), alg: 'Ed25519' };
+}

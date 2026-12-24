@@ -249,6 +249,11 @@ function createKvStore(kv) {
     async burnJti(burnId, meta) {
       await putJson(`redeem:${burnId}`, meta);
     },
+    async tryBurnJti(burnId, meta) {
+      if (await kv.get(`redeem:${burnId}`)) return { burned: false, duplicate: true };
+      await putJson(`redeem:${burnId}`, meta);
+      return { burned: true, duplicate: false };
+    },
   };
 }
 
@@ -481,6 +486,14 @@ function createD1Store(db) {
     async burnJti(burnId, meta) {
       await db.prepare('INSERT INTO redemptions (burn_id, hwid, plan, account_id, burned_by_uid, burned_by_email, burned_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .bind(burnId, meta.hwid || '', meta.plan || '', meta.accountId || '', meta.burnedByUid || '', meta.burnedByEmail || '', meta.burnedAt || nowIso()).run();
+    },
+    async tryBurnJti(burnId, meta) {
+      // Atomic single-use burn enforced by SQLite PRIMARY KEY constraint on redemptions.burn_id
+      const res = await db.prepare(
+        'INSERT OR IGNORE INTO redemptions (burn_id, hwid, plan, account_id, burned_by_uid, burned_by_email, burned_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).bind(burnId, meta.hwid || '', meta.plan || '', meta.accountId || '', meta.burnedByUid || '', meta.burnedByEmail || '', meta.burnedAt || nowIso()).run();
+      const changes = Number((res && res.meta && res.meta.changes) || 0);
+      return changes > 0 ? { burned: true, duplicate: false } : { burned: false, duplicate: true };
     },
   };
 

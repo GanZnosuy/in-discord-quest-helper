@@ -6,10 +6,11 @@
  */
 import { extractBearerToken } from '../firebase-auth.js';
 import { resolveCaller } from '../lib/auth-middleware.js';
-import { sha256Hex, signProLicense, timingSafeEqualStr, verifyLicenseWithWorker } from '../lib/crypto.js';
+import { sha256Hex, signConfigPayload, signProLicense, timingSafeEqualStr, verifyLicenseWithWorker } from '../lib/crypto.js';
 import {
   checkRateLimit,
   extractAuthToken,
+  getPublicSiteUrl,
   HWID_RE,
   jsonResponse,
   ORDER_CODE_RE,
@@ -20,6 +21,49 @@ import { approveOrderRecord } from './orders.js';
 const inFlightBurns = new Set();
 
 export async function handleAdminRoutes(request, env, store, pathname, _url, ip, cors, ctx) {
+  // GET /config — Ed25519-signed runtime sponsor/limit configuration served over HTTPS
+  if (pathname === '/config' && request.method === 'GET') {
+    const allowed = await checkRateLimit(env, ip, 'config', 60);
+    if (!allowed) return jsonResponse({ ok: false, error: 'Too many requests' }, 429, cors);
+
+    const siteUrl = getPublicSiteUrl(env);
+    const proUrl = `${siteUrl}#pro`;
+    const blockedHwids = String(env.BLOCKED_HWIDS || '')
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => /^IDQH-[A-F0-9-]+$/i.test(s));
+    const config = {
+      enabled: true,
+      version: 5,
+      label: 'PRO',
+      text: '👑 Nâng cấp Pro: Tự động Mốc Activity · Không giới hạn quest/ngày · Tắt sạch quảng cáo',
+      cta: 'Nâng cấp Pro ↗',
+      url: proUrl,
+      freeDailyLimit: Math.max(1, Math.min(1000, Math.floor(Number(env.FREE_DAILY_LIMIT || 5)))),
+      maxBypassStrikes: Math.max(1, Math.min(20, Math.floor(Number(env.MAX_BYPASS_STRIKES || 5)))),
+      blockedHwids,
+      interstitial: {
+        enabled: true,
+        chance: 0.45,
+        cooldownSec: 120,
+        waitSec: 15,
+        headline: 'NÂNG CẤP PRO NGAY — KHÔNG CHỜ ĐỢI',
+        subtext: 'Mở khóa không giới hạn nhiệm vụ/ngày, tự động hoàn thành Mốc Activity (700 Orbs/quest) và tắt 100% quảng cáo.',
+        url: proUrl,
+      },
+      updatedAt: new Date().toISOString().slice(0, 10),
+    };
+    let signed = null;
+    if (env.ED25519_PRIV_PKCS8_PEM) {
+      try {
+        signed = await signConfigPayload(env.ED25519_PRIV_PKCS8_PEM, config);
+      } catch (_) {
+        return jsonResponse({ ok: false, error: 'Config signing failed' }, 503, cors);
+      }
+    }
+    return jsonResponse({ ok: true, config, signature: signed }, 200, cors);
+  }
+
   // POST /admin/approve
   if (pathname === '/admin/approve' && request.method === 'POST') {
     const allowed = await checkRateLimit(env, ip, 'admin', 20);
@@ -79,6 +123,10 @@ export async function handleAdminRoutes(request, env, store, pathname, _url, ip,
       return jsonResponse({ ok: false, error: 'Mã HWID không hợp lệ.' }, 400, cors);
     }
 
+    if (!env.ED25519_PUB_SPKI_B64) {
+      return jsonResponse({ ok: false, error: 'Máy chủ chưa cấu hình ED25519_PUB_SPKI_B64' }, 503, cors);
+    }
+
     const check = await verifyLicenseWithWorker(candidate, env.ED25519_PUB_SPKI_B64);
     if (!check.valid) return jsonResponse({ ok: false, error: check.reason }, 403, cors);
     const p = check.payload;
@@ -105,21 +153,28 @@ export async function handleAdminRoutes(request, env, store, pathname, _url, ip,
     }
     inFlightBurns.add(burnKey);
     try {
-      if (await store.isJtiBurned(burnId)) {
-        return jsonResponse(
-          { ok: false, error: 'Khóa này đã được kích hoạt trước đó (mỗi khóa chỉ dùng được 1 lần duy nhất).' },
-          409,
-          cors
-        );
-      }
-      await store.burnJti(burnId, {
+      const meta = {
         hwid: rawHwid || 'ACCOUNT',
         plan: p.plan,
         accountId: auth.account ? auth.account.id : '',
         burnedByUid: auth.firebaseUser ? auth.firebaseUser.uid : (auth.account ? auth.account.id : ''),
         burnedByEmail: auth.firebaseUser ? auth.firebaseUser.email : (auth.account ? auth.account.primaryEmail : ''),
         burnedAt: new Date().toISOString(),
-      });
+      };
+      const burnRes = typeof store.tryBurnJti === 'function'
+        ? await store.tryBurnJti(burnId, meta)
+        : (await store.isJtiBurned(burnId))
+          ? { burned: false, duplicate: true }
+          : (await store.burnJti(burnId, meta), { burned: true, duplicate: false });
+      if (!burnRes.burned) {
+        return jsonResponse(
+          { ok: false, error: 'Khóa này đã được kích hoạt trước đó (mỗi khóa chỉ dùng được 1 lần duy nhất).' },
+          409,
+          cors
+        );
+      }
+    } catch (_) {
+      return jsonResponse({ ok: false, error: 'Lỗi lưu trữ tạm thời, vui lòng thử lại sau.' }, 503, cors);
     } finally {
       inFlightBurns.delete(burnKey);
     }
@@ -133,16 +188,23 @@ export async function handleAdminRoutes(request, env, store, pathname, _url, ip,
     let activatedCert = '';
     let certExp = entitlement ? entitlement.exp : 0;
     if (rawHwid) {
-      const cert = await signProLicense(
-        env.ED25519_PRIV_PKCS8_PEM,
-        rawHwid,
-        String(p.plan || 'PRO'),
-        remainingDays,
-        nowSec,
-        { parentJti: p.jti || '', once: false, redeemed: true }
-      );
-      activatedCert = cert.licenseKey;
-      certExp = cert.exp;
+      if (!env.ED25519_PRIV_PKCS8_PEM) {
+        return jsonResponse({ ok: false, error: 'Máy chủ chưa cấu hình khóa ký chứng chỉ.' }, 503, cors);
+      }
+      try {
+        const cert = await signProLicense(
+          env.ED25519_PRIV_PKCS8_PEM,
+          rawHwid,
+          String(p.plan || 'PRO'),
+          remainingDays,
+          nowSec,
+          { parentJti: p.jti || '', once: false, redeemed: true }
+        );
+        activatedCert = cert.licenseKey;
+        certExp = cert.exp;
+      } catch (_) {
+        return jsonResponse({ ok: false, error: 'Không thể ký chứng chỉ thiết bị, vui lòng thử lại.' }, 503, cors);
+      }
     }
 
     return jsonResponse(

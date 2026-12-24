@@ -1057,3 +1057,230 @@ test('DevTools localStorage honeypot bypass attempt refuses Pro and locks HWID a
   assert.equal(harness.context.localStorage.getItem('agy_ui_qhub_license_v1_active'), null);
   assert.equal(api.enqueueQuest('v_hp'), false);
 });
+
+// ==================== PHASE 5.2 REGRESSION TESTS ====================
+
+test('1. Free daily quota strict cap: 8 video quests stop strictly at 5 completed', async (t) => {
+  const quests = Array.from({ length: 8 }, (_, i) => makeQuest(`fv${i + 1}`, 'WATCH_VIDEO', 15));
+  const harness = createDiscordHarness({ initialQuests: quests });
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  await api.runAll();
+  const completedCount = quests.filter((q) => harness.questMap.get(q.id)?.userStatus?.completedAt).length;
+  assert.equal(completedCount, 5, `Free tier must complete strictly 5 quests, got ${completedCount}`);
+  assert.equal(api.getSecurityState().dailyCount, 5);
+  assert.equal(api.enqueueQuest('fv8'), false);
+});
+
+test('2. Midnight rollover: yesterday quota=5 resets to 0 automatically today', async (t) => {
+  const y = new Date(Date.now() - 86400 * 1000);
+  const yKey = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`;
+  const harness = createDiscordHarness({ initialQuests: [makeQuest('mr1', 'WATCH_VIDEO', 15)] });
+  harness.context.localStorage.setItem('agy_ui_qhub_daily_v1', JSON.stringify({ date: yKey, count: 5 }));
+
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  assert.equal(api.getSecurityState().dailyCount, 0, 'Yesterday quota must reset to 0 today');
+  await api.runAll();
+  assert.ok(harness.questMap.get('mr1')?.userStatus?.completedAt, 'Quest must run and complete after rollover');
+  assert.equal(api.getSecurityState().dailyCount, 1);
+});
+
+test('3. No false quota charge on PLAY_ACTIVITY stall or WATCH_VIDEO final-step error', async (t) => {
+  // Case A: PLAY_ACTIVITY stalls
+  const hAct = createDiscordHarness({
+    initialQuests: [makeQuest('st_act', 'PLAY_ACTIVITY', 600, 'app-act-stall')],
+    hbStopAfter: 0,
+  });
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), hAct.context);
+  const apiAct = hAct.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => apiAct.dispose());
+  await apiAct.runAll();
+  assert.ok(!hAct.questMap.get('st_act')?.userStatus?.completedAt);
+  assert.equal(apiAct.getSecurityState().dailyCount, 0, 'Stalled PLAY_ACTIVITY must NOT increment dailyCount');
+
+  // Case B: WATCH_VIDEO returns non-completed + error on final step
+  const hVid = createDiscordHarness({
+    initialQuests: [makeQuest('err_vid', 'WATCH_VIDEO', 15)],
+  });
+  const origPost = hVid.api.post.bind(hVid.api);
+  hVid.api.post = async (req) => {
+    if (req.url === '/quests/err_vid/video-progress') {
+      const err = new Error('Forbidden');
+      err.status = 403;
+      err.body = { message: 'Quest ineligible in your region' };
+      throw err;
+    }
+    return origPost(req);
+  };
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), hVid.context);
+  const apiVid = hVid.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => apiVid.dispose());
+  await apiVid.runAll();
+  assert.ok(!hVid.questMap.get('err_vid')?.userStatus?.completedAt);
+  assert.equal(apiVid.getSecurityState().dailyCount, 0, 'Failed WATCH_VIDEO must NOT increment dailyCount');
+});
+
+test('4. Anti-Block hardSkip stops immediately on 403/captcha and triggers cooldown after 3 signals', async (t) => {
+  const quests = [
+    makeQuest('ab1', 'WATCH_VIDEO', 20, 'app-ab1', { enrolled: true }),
+    makeQuest('ab2', 'WATCH_VIDEO', 20, 'app-ab2', { enrolled: true }),
+    makeQuest('ab3', 'WATCH_VIDEO', 20, 'app-ab3', { enrolled: true }),
+  ];
+  const harness = createDiscordHarness({ initialQuests: quests });
+  harness.window[Symbol.for('agy.ui.qhub.test_timings')] = {
+    ...harness.window[Symbol.for('agy.ui.qhub.test_timings')],
+    antiBlockCooldownMs: 250,
+  };
+  let videoPostCalls = 0;
+  let strikesAt3rdError = 0;
+  const origPost = harness.api.post.bind(harness.api);
+  let apiHandle = null;
+  harness.api.post = async (req) => {
+    if (req.url.endsWith('/video-progress')) {
+      videoPostCalls++;
+      const err = new Error('Captcha required');
+      err.status = 403;
+      err.body = { captcha_key: ['captcha-required'], message: 'ineligible' };
+      setTimeout(() => {
+        if (videoPostCalls === 3 && apiHandle) {
+          strikesAt3rdError = apiHandle.getSecurityState().antiBlock.strikes;
+        }
+      }, 0);
+      throw err;
+    }
+    return origPost(req);
+  };
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  apiHandle = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => apiHandle.dispose());
+
+  const t0 = Date.now();
+  await apiHandle.runAll();
+  const elapsed = Date.now() - t0;
+  assert.equal(videoPostCalls, 3, 'Each quest must hardSkip after exactly 1 API attempt (no 6x retry)');
+  assert.ok(strikesAt3rdError >= 3, `Expected >= 3 antiBlock strikes on 3rd 403, got ${strikesAt3rdError}`);
+  const ab = apiHandle.getSecurityState().antiBlock;
+  assert.ok(ab.cooldownUntil > 0, 'Expected antiBlock circuit breaker cooldownUntil to be armed');
+  assert.ok(elapsed >= 200, `Expected circuit breaker cooldown to delay subsequent refresh (>=200ms), got ${elapsed}ms`);
+});
+
+test('5. No false HWID lockout on server 503; locks properly after 5 explicit 403 rejections', async (t) => {
+  const harness = createDiscordHarness({ initialQuests: [] });
+  harness.window[Symbol.for('agy.ui.qhub.test_timings')] = {
+    ...harness.window[Symbol.for('agy.ui.qhub.test_timings')],
+    enableRemoteRedeem: true,
+  };
+  let mockStatus = 503;
+  harness.context.fetch = async () => ({
+    ok: false,
+    status: mockStatus,
+    async json() { return { ok: false, error: mockStatus === 503 ? 'Service Unavailable' : 'Invalid key' }; },
+  });
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  for (let i = 0; i < 6; i++) {
+    const r = await api.activateLicense('IDQH1.fake.key');
+    assert.equal(r.ok, false);
+    assert.equal(r.transient, true);
+  }
+  assert.equal(api.getSecurityState().strikes, 0, '6x HTTP 503 must NOT add strikes');
+  assert.equal(api.getSecurityState().locked, false, '6x HTTP 503 must NOT lock HWID');
+
+  mockStatus = 403;
+  for (let i = 0; i < 5; i++) {
+    await api.activateLicense('IDQH1.bad.key');
+  }
+  assert.equal(api.getSecurityState().locked, true, '5x HTTP 403 must lock HWID');
+});
+
+test('6. Remote ads.json sanitization drops unsafe endpoints, javascript: URLs, and negative limits', async (t) => {
+  const harness = createDiscordHarness({ initialQuests: [] });
+  harness.window[Symbol.for('agy.ui.qhub.test_timings')] = {
+    ...harness.window[Symbol.for('agy.ui.qhub.test_timings')],
+    enableSponsorFetch: true,
+    freeDailyLimit: undefined,
+  };
+  harness.context.fetch = async () => ({
+    ok: true,
+    status: 200,
+    async json() {
+      return {
+        licenseEndpoint: 'https://evil.example.com',
+        url: 'javascript:alert(1)',
+        freeDailyLimit: -10,
+        maxBypassStrikes: 999,
+        blockedHwids: ['not-an-hwid', 'IDQH-DEAD-BEEF-0001'],
+        interstitial: { enabled: true, url: 'javascript:evil()', chance: 5, waitSec: 1 },
+      };
+    },
+  });
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  await new Promise((r) => setTimeout(r, 40));
+  const cached = JSON.parse(harness.context.localStorage.getItem('agy_ui_qhub_sponsor_v1') || 'null');
+  assert.ok(cached && cached.cfg, 'Sanitized ads.json should be cached');
+  assert.equal(cached.cfg.licenseEndpoint, '', 'Evil licenseEndpoint must be dropped');
+  assert.match(cached.cfg.url, /^https:\/\/ganznosuy\.github\.io\//, 'javascript: URL must fall back to safe default');
+  assert.equal(cached.cfg.freeDailyLimit, 5, 'Negative freeDailyLimit must fall back to 5');
+  assert.equal(cached.cfg.maxBypassStrikes, 5, 'Out-of-range maxBypassStrikes must fall back to 5');
+  assert.deepEqual(cached.cfg.blockedHwids, ['IDQH-DEAD-BEEF-0001']);
+  assert.match(cached.cfg.interstitial.url, /^https:\/\/ganznosuy\.github\.io\//);
+  assert.equal(cached.cfg.interstitial.waitSec, 15);
+});
+
+test('7. Hot-reload DOM lifecycle: dispose removes dock & reload restores clickable pill cleanly', async (t) => {
+  const harness = createDiscordHarness({ initialQuests: [] });
+  const code = fs.readFileSync(HELPER_PATH, 'utf8');
+  vm.runInContext(code, harness.context);
+
+  const api1 = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  assert.ok(harness.document.getElementById('agy-qhub-dock'), 'Dock must exist after load');
+  api1.dispose();
+  assert.equal(harness.document.getElementById('agy-qhub-dock'), null, 'Dock must be removed on dispose()');
+  assert.equal(harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')], undefined);
+
+  vm.runInContext(code, harness.context);
+  const api2 = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api2.dispose());
+  const pill = harness.document.getElementById('agy-qhub-pill');
+  const panel = harness.document.getElementById('agy-qhub-panel');
+  assert.ok(pill && panel, 'Reloaded pill & panel must exist');
+  const clickHandlers = pill.listeners.get('click') || [];
+  assert.ok(clickHandlers.length >= 1, 'Reloaded pill must bind click handler');
+  clickHandlers[0]();
+  assert.equal(panel.classList.contains('open'), true, 'Clicking reloaded pill must open panel');
+  clickHandlers[0]();
+  assert.equal(panel.classList.contains('open'), false, 'Clicking reloaded pill again must close panel');
+});
+
+test('8. AdBreak layout safety: panel.style.position is never stuck at fixed during or after ad break', async (t) => {
+  const harness = createDiscordHarness({
+    initialQuests: [makeQuest('ad_pos', 'WATCH_VIDEO', 60)],
+  });
+  harness.window[Symbol.for('agy.ui.qhub.test_timings')] = {
+    ...harness.window[Symbol.for('agy.ui.qhub.test_timings')],
+    adBreakChance: 1.0,
+    adBreakWaitMs: 60,
+    adBreakCooldownMs: 0,
+  };
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  api.toggle();
+  const runPromise = api.runAll();
+  await new Promise((r) => setTimeout(r, 25));
+  const panel = harness.document.getElementById('agy-qhub-panel');
+  assert.notEqual(panel.style.position, 'fixed', 'panel.style.position must never be set to fixed during ad break');
+  await runPromise;
+  assert.notEqual(panel.style.position, 'fixed', 'panel.style.position must remain clean after ad break');
+});
