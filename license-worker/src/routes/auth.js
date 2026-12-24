@@ -8,7 +8,7 @@
  *   DELETE /me/devices/:hwid        Unlink a device from the signed-in account
  */
 import { extractBearerToken, isFirebaseConfigured, verifyFirebaseIdToken } from '../firebase-auth.js';
-import { resolveCaller } from '../lib/auth-middleware.js';
+import { ensureOwnerEntitlement, resolveCaller } from '../lib/auth-middleware.js';
 import {
   randomBase64Url,
   sha256Base64Url,
@@ -64,7 +64,7 @@ export async function handleAuthRoutes(request, env, store, pathname, url, ip, c
     });
     const sessionToken = await signSessionToken(env, account.id, 3600);
     const identities = await store.listIdentities(account.id);
-    const entitlement = await store.getEntitlement(account.id);
+    const entitlement = await ensureOwnerEntitlement(env, store, account.id);
     return jsonResponse(
       { ok: true, sessionToken, account, identities: sanitizeIdentities(identities), entitlement },
       200,
@@ -183,6 +183,7 @@ export async function handleAuthRoutes(request, env, store, pathname, url, ip, c
         targetAccountId = account.id;
       }
 
+      await ensureOwnerEntitlement(env, store, targetAccountId);
       const sessionToken = await signSessionToken(env, targetAccountId, 3600);
       return redirectToSite(env, { session: sessionToken });
     } catch (_) {
@@ -199,7 +200,7 @@ export async function handleAuthRoutes(request, env, store, pathname, url, ip, c
     if (!auth.account) return jsonResponse({ ok: false, error: auth.error || 'Unauthorized' }, 401, cors);
 
     const identities = await store.listIdentities(auth.account.id);
-    const entitlement = await store.getEntitlement(auth.account.id);
+    const entitlement = await ensureOwnerEntitlement(env, store, auth.account.id);
     const devices = (await store.listDevices(auth.account.id)).map((d) => ({
       hwid: d.hwid,
       platform: d.platform,

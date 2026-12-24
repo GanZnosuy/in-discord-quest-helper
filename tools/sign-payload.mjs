@@ -40,7 +40,7 @@ function loadPrivateKeyPem() {
 
 function extractPinnedSpki(hookFile) {
   const src = fs.readFileSync(hookFile, 'utf8');
-  const m = src.match(/const\s+PUBLIC_SPKI_B64\s*=\s*'([^']+)'/);
+  const m = src.match(/PUBLIC_SPKI_B64\s*=\s*['"]([^'"]+)['"]/);
   if (!m) throw new Error(`PUBLIC_SPKI_B64 not found in ${hookFile}`);
   return m[1];
 }

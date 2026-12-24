@@ -1375,3 +1375,17 @@ test('9. Worker GET /config Ed25519 verification accepts valid signed payload an
   assert.equal(cachedTamper.cfg.maxBypassStrikes, 4, 'Unsigned fallback must NOT loosen verified maxBypassStrikes');
   assert.deepEqual(cachedTamper.cfg.blockedHwids, ['IDQH-BAD0-0000-0001'], 'Unsigned fallback must NOT clear verified blockedHwids');
 });
+
+test('10. Always-visible account bar renders Login button without clicking quota badge', async (t) => {
+  const harness = createDiscordHarness({ initialQuests: [] });
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), harness.context);
+  const api = harness.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => api.dispose());
+
+  api.toggle();
+  const panel = harness.document.getElementById('agy-qhub-panel');
+  const accBar = panel.querySelector('.agy-qh-accbar');
+  assert.ok(accBar, 'Account bar must be visible immediately in open panel');
+  const btns = accBar.querySelectorAll('button');
+  assert.ok(btns.some((b) => /Đăng nhập/.test(b.textContent)), 'Login button must be visible without opening quota drawer');
+});

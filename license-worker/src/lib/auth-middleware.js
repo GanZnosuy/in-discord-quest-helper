@@ -53,3 +53,37 @@ export async function resolveCaller(request, env, store) {
   });
   return { configured: true, account, firebaseUser: fb.user, error: '' };
 }
+
+export async function ensureOwnerEntitlement(env, store, accountId) {
+  if (!accountId) return { active: false, plan: 'FREE', exp: 0 };
+  const ownerEmails = new Set(
+    String((env && env.OWNER_EMAILS) || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const adminDiscordIds = new Set(
+    String((env && env.ADMIN_DISCORD_USER_IDS) || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  const cur = await store.getEntitlement(accountId);
+  if (cur.active && cur.exp === 0) return cur;
+
+  if (ownerEmails.size === 0 && adminDiscordIds.size === 0) return cur;
+
+  const account = await store.getAccount(accountId);
+  const identities = await store.listIdentities(accountId);
+  const emailMatch =
+    (account && account.primaryEmail && ownerEmails.has(String(account.primaryEmail).trim().toLowerCase())) ||
+    identities.some((i) => i.email && ownerEmails.has(String(i.email).trim().toLowerCase()));
+  const discordMatch = identities.some(
+    (i) => i.provider === 'discord' && adminDiscordIds.has(String(i.subject || '').trim())
+  );
+
+  if (emailMatch || discordMatch) {
+    return store.syncEntitlementFromLicense(accountId, 'OWNER_LIFETIME', 0);
+  }
+  return cur;
+}

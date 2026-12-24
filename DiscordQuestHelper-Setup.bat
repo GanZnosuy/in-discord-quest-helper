@@ -3,8 +3,7 @@ setlocal
 chcp 65001 >nul
 title In-Discord Quest Helper - Auto Installer
 
-set "REPO=GanZnosuy/in-discord-quest-helper"
-set "BRANCH=main"
+set "BASE_URL=https://ganznosuy.github.io/in-discord-quest-helper/dl"
 set "MODE="
 if /I "%~1"=="/uninstall" set "MODE=-Uninstall"
 if /I "%~1"=="-uninstall" set "MODE=-Uninstall"
@@ -20,9 +19,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ^
   "$ErrorActionPreference='Stop';" ^
   "try{[Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12}catch{};" ^
   "$t=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds();" ^
-  "$u='https://raw.githubusercontent.com/%REPO%/%BRANCH%/install.ps1?t='+$t;" ^
+  "$u='%BASE_URL%/install.ps1?t='+$t;" ^
   "$p=Join-Path $env:TEMP 'idqh_install.ps1';" ^
-  "Write-Host '[*] Downloading installer from GitHub...' -ForegroundColor Cyan;" ^
+  "Write-Host '[*] Downloading installer...' -ForegroundColor Cyan;" ^
   "Invoke-WebRequest -Uri $u -OutFile $p -UseBasicParsing -TimeoutSec 30;" ^
   "& $p %MODE%;" ^
   "Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue"

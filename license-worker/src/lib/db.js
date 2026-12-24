@@ -36,6 +36,25 @@ function computeGrantedEntitlement(current, plan, days) {
   return { plan: String(plan || `PRO_${d}D`), exp: base + Math.round(d * 86400) };
 }
 
+function computeSyncedEntitlement(current, plan, exp) {
+  const curExp = Number((current && current.exp) || 0);
+  const curPlan = String((current && current.plan) || 'FREE');
+  // Never downgrade an existing lifetime plan
+  if (curPlan !== 'FREE' && curExp === 0) {
+    return { plan: curPlan, exp: 0 };
+  }
+  const inExp = Number(exp || 0);
+  if (inExp === 0) {
+    return { plan: String(plan || 'PRO_LIFETIME'), exp: 0 };
+  }
+  const nextExp = Math.max(curExp, inExp);
+  if (nextExp <= nowSec()) {
+    return current ? { plan: curPlan, exp: curExp } : { plan: 'FREE', exp: 0 };
+  }
+  const nextPlan = nextExp > curExp || curPlan === 'FREE' ? String(plan || 'PRO') : curPlan;
+  return { plan: nextPlan, exp: nextExp };
+}
+
 function createKvStore(kv) {
   async function getJson(k) {
     const raw = await kv.get(k);
@@ -88,6 +107,9 @@ function createKvStore(kv) {
           };
         }
         await putJson(`acc:${acc.id}`, acc);
+        if (acc.primaryEmail) {
+          await kv.put(`email:${String(acc.primaryEmail).toLowerCase()}`, acc.id);
+        }
         return { account: acc, identity: updatedIdent, created: false };
       }
 
@@ -112,7 +134,17 @@ function createKvStore(kv) {
       await putJson(`acc:${accountId}`, account);
       await putJson(identKey, identity);
       await putJson(`accIdents:${accountId}`, [`${provider}:${subject}`]);
+      if (email) {
+        await kv.put(`email:${String(email).toLowerCase()}`, accountId);
+      }
       return { account, identity, created: true };
+    },
+    async findAccountByEmail(email) {
+      const clean = String(email || '').trim().toLowerCase();
+      if (!clean) return null;
+      const accountId = await kv.get(`email:${clean}`);
+      if (!accountId) return null;
+      return getJson(`acc:${accountId}`);
     },
     async linkIdentityToAccount(accountId, { provider, subject, email = '', name = '', picture = '' }) {
       const identKey = `ident:${provider}:${subject}`;
@@ -142,6 +174,9 @@ function createKvStore(kv) {
         acc.updatedAt = nowIso();
         await putJson(`acc:${accountId}`, acc);
       }
+      if (email) {
+        await kv.put(`email:${String(email).toLowerCase()}`, accountId);
+      }
       return { ok: true, identity, account: acc };
     },
     async getEntitlement(accountId) {
@@ -150,6 +185,13 @@ function createKvStore(kv) {
     async grantEntitlement(accountId, plan, days) {
       const cur = await getJson(`ent:${accountId}`);
       const next = computeGrantedEntitlement(cur, plan, days);
+      const rec = { accountId, plan: next.plan, exp: next.exp, updatedAt: nowIso() };
+      await putJson(`ent:${accountId}`, rec);
+      return normalizeEntitlement(rec);
+    },
+    async syncEntitlementFromLicense(accountId, plan, exp) {
+      const cur = await getJson(`ent:${accountId}`);
+      const next = computeSyncedEntitlement(cur, plan, exp);
       const rec = { accountId, plan: next.plan, exp: next.exp, updatedAt: nowIso() };
       await putJson(`ent:${accountId}`, rec);
       return normalizeEntitlement(rec);
@@ -321,6 +363,23 @@ function createD1Store(db) {
         updatedAt: r.updated_at,
       };
     },
+    async findAccountByEmail(email) {
+      const clean = String(email || '').trim().toLowerCase();
+      if (!clean) return null;
+      const r = await db.prepare('SELECT * FROM accounts WHERE LOWER(primary_email) = ? LIMIT 1').bind(clean).first();
+      if (r) {
+        return {
+          id: r.id,
+          displayName: r.display_name,
+          primaryEmail: r.primary_email,
+          avatarUrl: r.avatar_url,
+          createdAt: r.created_at,
+          updatedAt: r.updated_at,
+        };
+      }
+      const idr = await db.prepare('SELECT account_id FROM identities WHERE LOWER(email) = ? LIMIT 1').bind(clean).first();
+      return idr ? this.getAccount(idr.account_id) : null;
+    },
     async listIdentities(accountId) {
       const { results } = await db.prepare('SELECT * FROM identities WHERE account_id = ?').bind(accountId).all();
       return (results || []).map((r) => ({
@@ -392,6 +451,14 @@ function createD1Store(db) {
     async grantEntitlement(accountId, plan, days) {
       const cur = await db.prepare('SELECT plan, exp FROM entitlements WHERE account_id = ?').bind(accountId).first();
       const next = computeGrantedEntitlement(cur, plan, days);
+      await db.prepare(
+        'INSERT INTO entitlements (account_id, plan, exp, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET plan = excluded.plan, exp = excluded.exp, updated_at = excluded.updated_at'
+      ).bind(accountId, next.plan, next.exp, nowIso()).run();
+      return normalizeEntitlement(next);
+    },
+    async syncEntitlementFromLicense(accountId, plan, exp) {
+      const cur = await db.prepare('SELECT plan, exp FROM entitlements WHERE account_id = ?').bind(accountId).first();
+      const next = computeSyncedEntitlement(cur, plan, exp);
       await db.prepare(
         'INSERT INTO entitlements (account_id, plan, exp, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET plan = excluded.plan, exp = excluded.exp, updated_at = excluded.updated_at'
       ).bind(accountId, next.plan, next.exp, nowIso()).run();

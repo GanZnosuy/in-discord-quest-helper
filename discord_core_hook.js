@@ -337,7 +337,21 @@ function evaluateCurrentSecurity(secState, remoteBlockedList) {
     secState.dailyCount = 0;
     saveSealedSecurityState(secState);
   }
-  const lic = secState.locked ? { valid: false } : verifyEd25519License(secState.licenseToken, hwid);
+  let lic = secState.locked ? { valid: false } : verifyEd25519License(secState.licenseToken, hwid);
+  // Never downgrade a valid local lifetime license.key on disk
+  if (!secState.locked && !(lic.valid && lic.exp === 0)) {
+    try {
+      if (fs.existsSync(LICENSE_FILE)) {
+        const diskTok = fs.readFileSync(LICENSE_FILE, 'utf8').trim();
+        if (diskTok) {
+          const diskLic = verifyEd25519License(diskTok, hwid);
+          if (diskLic.valid && (!lic.valid || diskLic.exp === 0 || (lic.exp > 0 && diskLic.exp > lic.exp))) {
+            lic = diskLic;
+          }
+        }
+      }
+    } catch (_) {}
+  }
   const da = sanitizeDeviceAuth(secState.deviceAuth);
   return {
     hwid,
@@ -617,6 +631,56 @@ function startLoopbackRelay() {
         secState.googleProfile = null;
         secState = saveSealedSecurityState(secState);
         return sendJson(res, 200, { ok: true, ...evaluateCurrentSecurity(secState, null) });
+      }
+
+      // Main-process device-code start (attaches verified local license.key so local PRO syncs to web account)
+      if (urlPath === '/sec/device-start') {
+        const snap = evaluateCurrentSecurity(secState, null);
+        const apiBaseRaw = String((body && body.apiBase) || WORKER_API_DEFAULT).trim().replace(/\/+$/, '');
+        const apiBase = /^https:\/\/idqh-license-worker\.[a-z0-9-]+\.workers\.dev$/i.test(apiBaseRaw)
+          ? apiBaseRaw
+          : WORKER_API_DEFAULT;
+        let localLicenseToken = '';
+        try {
+          if (fs.existsSync(LICENSE_FILE)) {
+            const diskTok = fs.readFileSync(LICENSE_FILE, 'utf8').trim();
+            if (diskTok && verifyEd25519License(diskTok, snap.hwid).valid) localLicenseToken = diskTok;
+          }
+        } catch (_) {}
+        if (!localLicenseToken && secState.licenseToken && verifyEd25519License(secState.licenseToken, snap.hwid).valid) {
+          localLicenseToken = secState.licenseToken;
+        }
+        const out = await new Promise((resolve) => {
+          try {
+            const u = new URL(`${apiBase}/device/start`);
+            const buf = Buffer.from(
+              JSON.stringify({ hwid: snap.hwid, platform: 'pc', licenseToken: localLicenseToken }),
+              'utf8'
+            );
+            const r = https.request(
+              { hostname: u.hostname, port: 443, path: u.pathname, method: 'POST', timeout: RELAY_TIMEOUT_MS, headers: { 'Content-Type': 'application/json', 'Content-Length': buf.length } },
+              (resp) => {
+                const chunks = [];
+                resp.on('data', (c) => chunks.push(c));
+                resp.on('end', () => {
+                  try { resolve({ status: resp.statusCode || 0, data: JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }); }
+                  catch (_) { resolve({ status: resp.statusCode || 0, data: {} }); }
+                });
+              }
+            );
+            r.on('error', () => resolve({ status: 0, data: {} }));
+            r.on('timeout', () => r.destroy());
+            r.write(buf);
+            r.end();
+          } catch (_) { resolve({ status: 0, data: {} }); }
+        });
+        if (out.status === 200 && out.data && out.data.ok) {
+          return sendJson(res, 200, { ok: true, ...out.data });
+        }
+        return sendJson(res, out.status >= 400 ? out.status : 502, {
+          ok: false,
+          error: (out.data && out.data.error) || 'Không khởi tạo được phiên đăng nhập.',
+        });
       }
 
       // Account-based Device Login: store verified Ed25519 cert + sealed refreshToken in main process

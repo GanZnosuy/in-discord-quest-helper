@@ -6,8 +6,8 @@
  *   POST /device/refresh  Silent background renewal of Ed25519 cert + revocation check
  *   POST /device/unlink   Device signs itself out
  */
-import { resolveCaller } from '../lib/auth-middleware.js';
-import { randomHex, sha256Hex, signProLicense, timingSafeEqualStr } from '../lib/crypto.js';
+import { ensureOwnerEntitlement, resolveCaller } from '../lib/auth-middleware.js';
+import { randomHex, sha256Hex, signProLicense, timingSafeEqualStr, verifyLicenseWithWorker } from '../lib/crypto.js';
 import {
   checkRateLimit,
   DEVICE_CODE_TTL_SEC,
@@ -70,6 +70,22 @@ export async function handleDeviceRoutes(request, env, store, pathname, _url, ip
     }
     const deviceCode = randomHex(24);
     const nowSec = Math.floor(Date.now() / 1000);
+    let verifiedLocalLicense = null;
+    const rawLic = String(body.licenseToken || '').trim();
+    if (rawLic && env.ED25519_PUB_SPKI_B64) {
+      const check = await verifyLicenseWithWorker(rawLic, env.ED25519_PUB_SPKI_B64);
+      const pay = check && check.valid ? check.payload : null;
+      const payHwid = pay ? String(pay.hwid || '').trim().toUpperCase() : '';
+      const payExp = pay ? Number(pay.exp || 0) : -1;
+      if (
+        pay &&
+        payHwid === hwid &&
+        hwid !== 'IDQH-0000-TEST-0000' &&
+        (payExp === 0 || payExp > nowSec)
+      ) {
+        verifiedLocalLicense = { plan: String(pay.plan || 'PRO'), exp: payExp };
+      }
+    }
     const rec = {
       deviceCode,
       userCode,
@@ -79,6 +95,7 @@ export async function handleDeviceRoutes(request, env, store, pathname, _url, ip
       accountId: '',
       account: null,
       entitlement: null,
+      verifiedLocalLicense,
       cert: '',
       refreshToken: '',
       expiresAt: nowSec + DEVICE_CODE_TTL_SEC,
@@ -158,7 +175,14 @@ export async function handleDeviceRoutes(request, env, store, pathname, _url, ip
     const refreshHash = await sha256Hex(refreshToken);
     await store.upsertDevice(account.id, { hwid: rec.hwid, platform: rec.platform, refreshHash });
 
-    const entitlement = await store.getEntitlement(account.id);
+    if (rec.verifiedLocalLicense && typeof store.syncEntitlementFromLicense === 'function') {
+      await store.syncEntitlementFromLicense(
+        account.id,
+        rec.verifiedLocalLicense.plan,
+        rec.verifiedLocalLicense.exp
+      );
+    }
+    const entitlement = await ensureOwnerEntitlement(env, store, account.id);
     const cert = await mintDeviceCert(env, account.id, rec.hwid, entitlement, limits.certTtlDays);
 
     rec.status = 'APPROVED';
@@ -240,7 +264,7 @@ export async function handleDeviceRoutes(request, env, store, pathname, _url, ip
 
     await store.upsertDevice(dev.accountId, { hwid: dev.hwid, platform: dev.platform, refreshHash: dev.refreshHash });
     const account = await store.getAccount(dev.accountId);
-    const entitlement = await store.getEntitlement(dev.accountId);
+    const entitlement = await ensureOwnerEntitlement(env, store, dev.accountId);
     const cert = await mintDeviceCert(env, dev.accountId, dev.hwid, entitlement, limits.certTtlDays);
 
     return jsonResponse(

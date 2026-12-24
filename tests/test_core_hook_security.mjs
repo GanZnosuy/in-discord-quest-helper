@@ -301,6 +301,26 @@ test('discord_core_hook: enforces Ed25519 payload sig (ignores .dev_mode) and Pr
     fs.rmSync(realTmp, { recursive: true, force: true });
   }
 
+  // 1b. Minified web distribution artifacts in docs/dl/ MUST also pass Ed25519 verification
+  const dlHook = path.join(ROOT, 'docs', 'dl', 'discord_core_hook.js');
+  const dlPayload = path.join(ROOT, 'docs', 'dl', 'in_discord_quest_helper.js');
+  const dlSig = path.join(ROOT, 'docs', 'dl', 'in_discord_quest_helper.sig');
+  if (fs.existsSync(dlHook) && fs.existsSync(dlPayload) && fs.existsSync(dlSig)) {
+    const dlTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'idqh-hook-dl-'));
+    try {
+      const hookDir = path.join(dlTmp, 'hook');
+      fs.mkdirSync(hookDir, { recursive: true });
+      fs.copyFileSync(dlHook, path.join(hookDir, 'discord_core_hook.js'));
+      fs.copyFileSync(dlPayload, path.join(hookDir, 'in_discord_quest_helper.js'));
+      fs.copyFileSync(dlSig, path.join(hookDir, 'in_discord_quest_helper.sig'));
+      const okDl = runInjectionProbe(hookDir, dlTmp);
+      assert.equal(okDl.status, 0, `Minified docs/dl probe failed: ${okDl.stderr}\n${okDl.stdout}`);
+      assert.match(okDl.stdout, /INJECTED=true/, 'Minified docs/dl hook must accept valid signed payload');
+    } finally {
+      fs.rmSync(dlTmp, { recursive: true, force: true });
+    }
+  }
+
   // 2. Missing .sig with .dev_mode present MUST still be blocked
   const missTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'idqh-hook-nosig-'));
   try {

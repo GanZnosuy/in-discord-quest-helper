@@ -12,12 +12,16 @@ param(
     [switch]$Uninstall,
     [switch]$NoRestart,
     [switch]$NoStartupGuard,
+    [string]$BaseUrl = "https://ganznosuy.github.io/in-discord-quest-helper/dl",
     [string]$Branch = "main",
     [string]$Repo = "GanZnosuy/in-discord-quest-helper"
 )
 
 $ErrorActionPreference = "Stop"
 
+if ($BaseUrl -notmatch '^https://[A-Za-z0-9._:/-]+$' -or $BaseUrl -match '\.\.') {
+    throw "Invalid -BaseUrl parameter: '$BaseUrl'."
+}
 if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
     throw "Invalid -Repo parameter: '$Repo' (expected 'owner/name')."
 }
@@ -32,7 +36,7 @@ try {
 
 $installDir = Join-Path $env:LOCALAPPDATA "Programs\InDiscordQuestHelper"
 $startupVbs = Join-Path ([Environment]::GetFolderPath("Startup")) "InDiscordQuestHelper-AutoPatch.vbs"
-$baseUrl = "https://raw.githubusercontent.com/$Repo/$Branch"
+$baseUrl = $BaseUrl.TrimEnd('/')
 $files = @(
     "discord_core_hook.js",
     "in_discord_quest_helper.js",

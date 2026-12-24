@@ -637,9 +637,9 @@
           <h1>Cày nhiệm vụ Discord <span class="grad">ngay trên máy tính &amp; điện thoại</span></h1>
           <p class="hero-sub">Tích hợp thẳng vào Discord Desktop (Windows 1-click) và Discord Mod trên Android/iOS (Revenge, Bunny, Kettu, Vendetta). Không mở tool rời, không lộ token, tự vá sau mỗi lần update.</p>
           <div class="hero-ctas">
-            <a class="btn btn-emerald" href="https://github.com/GanZnosuy/in-discord-quest-helper/releases/latest/download/DiscordQuestHelper-Setup.bat">⬇ Tải Windows (.bat)</a>
+            <a class="btn btn-emerald" href="./dl/DiscordQuestHelper-Setup.bat" download="DiscordQuestHelper-Setup.bat">⬇ Tải Windows (.bat)</a>
             <a class="btn btn-primary" href="./mobile-plugin/">📱 Cài Plugin Mobile</a>
-            <a class="btn btn-ghost" href="https://github.com/GanZnosuy/in-discord-quest-helper">GitHub Repo</a>
+            <a class="btn btn-ghost" href="#faq">Hướng dẫn &amp; FAQ</a>
           </div>
           <div class="trust-row">
             <span>✓ An toàn trên thiết bị của bạn</span>
@@ -937,11 +937,11 @@
             <li>Mở Discord → nhấn <b>Ctrl + Shift + Q</b> hoặc bấm nút nổi <b>Quest Helper</b>.</li>
           </ol>
           <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px">
-            <a class="btn btn-emerald" href="https://github.com/GanZnosuy/in-discord-quest-helper/releases/latest/download/DiscordQuestHelper-Setup.bat">⬇ Tải DiscordQuestHelper-Setup.bat</a>
-            <a class="btn btn-ghost" href="https://github.com/GanZnosuy/in-discord-quest-helper#1-c%C3%A0i-%C4%91%E1%BA%B7t--s%E1%BB%AD-d%E1%BB%A5ng-tr%C3%AAn-windows-pc">Hướng dẫn &amp; xử lý lỗi</a>
+            <a class="btn btn-emerald" href="./dl/DiscordQuestHelper-Setup.bat" download="DiscordQuestHelper-Setup.bat">⬇ Tải DiscordQuestHelper-Setup.bat</a>
+            <a class="btn btn-ghost" href="#faq">Hướng dẫn &amp; xử lý lỗi</a>
           </div>
           <div class="codebox">
-            <span id="ps-cmd">irm https://raw.githubusercontent.com/GanZnosuy/in-discord-quest-helper/main/install.ps1 | iex</span>
+            <span id="ps-cmd">irm https://ganznosuy.github.io/in-discord-quest-helper/dl/install.ps1 | iex</span>
             <button class="btn btn-ghost btn-sm" type="button" onclick="copyById('ps-cmd', this)">Copy</button>
           </div>
         </div>
@@ -1032,7 +1032,7 @@
               <li><span class="no">–</span> Không chia sẻ cho nhóm, tổ chức hay vận hành hộ người khác</li>
               <li><span class="no">–</span> Không cần đăng ký — tải về là dùng ngay</li>
             </ul>
-            <a class="btn btn-ghost btn-sm" href="https://github.com/GanZnosuy/in-discord-quest-helper/blob/main/LICENSE" style="align-self:flex-start">Đọc toàn văn LICENSE ↗</a>
+            <a class="btn btn-ghost btn-sm" href="#faq" style="align-self:flex-start">Xem câu hỏi thường gặp</a>
           </div>
           <div class="pcard" data-reveal="right" style="border-color:rgba(167,139,250,0.4)">
             <div class="phead"><h3 style="margin:0;font-size:19px">Pro &amp; Commercial License</h3><span class="ptag">THƯƠNG MẠI</span></div>
@@ -1081,11 +1081,11 @@
     <div class="container foot-grid">
       <div>
         <b style="color:var(--text)">© 2026 GanZnosuy — In-Discord Quest Helper</b>
-        <div style="margin-top:4px">Giấy phép: <a href="https://github.com/GanZnosuy/in-discord-quest-helper/blob/main/LICENSE" style="color:var(--violet)">In-Discord Quest Helper License (Free / Pro &amp; Company)</a> · Tự động hóa có thể trái ToS Discord.</div>
+        <div style="margin-top:4px">Giấy phép: In-Discord Quest Helper License (Free / Pro &amp; Company) · Tự động hóa có thể trái ToS Discord.</div>
       </div>
       <div class="foot-links">
-        <a href="https://github.com/GanZnosuy/in-discord-quest-helper">GitHub</a>
-        <a href="https://github.com/GanZnosuy/in-discord-quest-helper/releases/latest">Releases</a>
+        <a href="#install">Tải xuống</a>
+        <a href="#pro">Gói Pro</a>
         <a href="./mobile-plugin/">Mobile Plugin</a>
         <a href="#license">Giấy phép</a>
       </div>
@@ -1131,7 +1131,7 @@
         </div>
         <div id="co-err" style="display:none;color:#fca5a5;font-size:12.5px;margin-bottom:10px"></div>
         <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
-          <a class="btn btn-ghost btn-sm" href="https://github.com/GanZnosuy/in-discord-quest-helper/issues/new">Hỗ trợ</a>
+          <a class="btn btn-ghost btn-sm" href="#faq">Hỗ trợ</a>
           <button class="btn btn-primary btn-sm" type="button" id="co-submit">Thanh toán bằng ZaloPay</button>
         </div>
       </div>
@@ -1478,7 +1478,12 @@
         try { sessionStorage.setItem('idqh_session', sTok); } catch (_) {}
       }
       if (aErr) {
-        setTimeout(() => showToast(aErr === 'already_linked' ? 'Tài khoản Discord này đã gắn với hồ sơ khác.' : 'Không đăng nhập được Discord. Vui lòng thử lại.', true), 300);
+        const errMsg = aErr === 'already_linked'
+          ? 'Tài khoản Discord này đã gắn với hồ sơ khác.'
+          : aErr === 'discord_unconfigured'
+            ? 'Máy chủ chưa bật DISCORD_CLIENT_SECRET. Chạy tools/setup-discord-bot.ps1 để kích hoạt.'
+            : 'Không đăng nhập được Discord. Vui lòng thử lại.';
+        setTimeout(() => showToast(errMsg, true), 300);
       }
       try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {}
     }
@@ -1598,7 +1603,8 @@
         authUserBtn.style.display = 'inline-flex';
         const safeAvatar = /^https:\/\//i.test(String(active.picture || '')) ? active.picture : '';
         document.getElementById('auth-avatar').src = safeAvatar;
-        document.getElementById('auth-name').textContent = active.name;
+        const isPro = Boolean(profileData && profileData.entitlement && profileData.entitlement.active);
+        document.getElementById('auth-name').textContent = isPro ? `👑 ${active.name}` : active.name;
         document.getElementById('acc-signed-out').style.display = 'none';
         document.getElementById('acc-signed-in').style.display = 'block';
         const accAv = document.getElementById('acc-avatar');
@@ -1891,6 +1897,7 @@
           ? '✓ Đã xác nhận! Quay lại app Discord — gói PRO đã tự kích hoạt.'
           : '✓ Đã liên kết thiết bị! (Tài khoản hiện đang ở gói Free.)';
         document.getElementById('dev-approve-btn').style.display = 'none';
+        await loadProfileData();
       } catch (_) {
         dm.style.color = '#fca5a5'; dm.style.display = 'block'; dm.textContent = 'Lỗi kết nối máy chủ.';
       }

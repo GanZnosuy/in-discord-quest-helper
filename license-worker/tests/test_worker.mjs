@@ -842,3 +842,144 @@ test('GET /config returns Ed25519-signed runtime configuration verifiable by pub
   const decoded = JSON.parse(Buffer.from(data.signature.payload, 'base64url').toString('utf8'));
   assert.equal(decoded.freeDailyLimit, 5);
 });
+
+test('POST /device/start syncs valid local Ed25519 license to account PRO on approve and ignores forged/wrong-HWID tokens', async () => {
+  const { signSessionToken } = await import('../src/lib/crypto.js');
+  const env = makeEnv({
+    DISCORD_CLIENT_ID: '123456789012345678',
+    DISCORD_CLIENT_SECRET: 'dc-secret-test',
+    SESSION_SECRET: 'session-secret-test-sync',
+    REQUIRE_AUTH_FOR_ORDERS: 'true',
+  });
+  const store = (await import('../src/lib/db.js')).createStore(env);
+  const { account: acc1 } = await store.createOrUpdateAccountForIdentity({
+    provider: 'google',
+    subject: 'u-sync-1',
+    email: 'sync1@example.com',
+    name: 'Sync One',
+  });
+  const { account: acc2 } = await store.createOrUpdateAccountForIdentity({
+    provider: 'google',
+    subject: 'u-sync-2',
+    email: 'sync2@example.com',
+    name: 'Sync Two',
+  });
+  const tok1 = await signSessionToken(env, acc1.id, 3600);
+  const tok2 = await signSessionToken(env, acc2.id, 3600);
+
+  // Issue valid lifetime license bound to IDQH-1111-2222-3333
+  const issued = await (await worker.fetch(
+    req('/admin/issue', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer admin-secret-999' },
+      body: { hwid: 'IDQH-1111-2222-3333', days: 0, plan: 'OWNER_LIFETIME' },
+    }),
+    env
+  )).json();
+
+  // Case A: valid licenseToken for matching HWID -> account becomes PRO on approve
+  const startOk = await (await worker.fetch(
+    req('/device/start', {
+      method: 'POST',
+      body: { hwid: 'IDQH-1111-2222-3333', platform: 'pc', licenseToken: issued.licenseKey },
+    }),
+    env
+  )).json();
+  assert.equal(startOk.ok, true);
+  const approveOk = await (await worker.fetch(
+    req('/device/approve', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tok1}` },
+      body: { userCode: startOk.userCode },
+    }),
+    env
+  )).json();
+  assert.equal(approveOk.ok, true);
+  assert.equal(approveOk.entitlement.active, true);
+  assert.equal(approveOk.entitlement.plan, 'OWNER_LIFETIME');
+  assert.equal(approveOk.entitlement.exp, 0);
+
+  // Case B: wrong-HWID token is ignored -> account stays FREE
+  const startBad = await (await worker.fetch(
+    req('/device/start', {
+      method: 'POST',
+      body: { hwid: 'IDQH-9999-8888-7777', platform: 'pc', licenseToken: issued.licenseKey },
+    }),
+    env
+  )).json();
+  const approveBad = await (await worker.fetch(
+    req('/device/approve', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tok2}` },
+      body: { userCode: startBad.userCode },
+    }),
+    env
+  )).json();
+  assert.equal(approveBad.ok, true);
+  assert.equal(approveBad.entitlement.active, false);
+  assert.equal(approveBad.entitlement.plan, 'FREE');
+});
+
+test('OWNER_EMAILS and ADMIN_DISCORD_USER_IDS auto-grant OWNER_LIFETIME on GET /me, and /admin/grant-pro works', async () => {
+  const { signSessionToken } = await import('../src/lib/crypto.js');
+  const env = makeEnv({
+    DISCORD_CLIENT_ID: '123456789012345678',
+    DISCORD_CLIENT_SECRET: 'dc-secret-test',
+    SESSION_SECRET: 'session-secret-test-owner',
+    OWNER_EMAILS: 'owner@example.com',
+    ADMIN_DISCORD_USER_IDS: '777666555444333222',
+  });
+  const store = (await import('../src/lib/db.js')).createStore(env);
+  const { account: ownerByEmail } = await store.createOrUpdateAccountForIdentity({
+    provider: 'google',
+    subject: 'g-owner',
+    email: 'owner@example.com',
+    name: 'Owner',
+  });
+  const { account: ownerByDc } = await store.createOrUpdateAccountForIdentity({
+    provider: 'discord',
+    subject: '777666555444333222',
+    name: 'Owner DC',
+  });
+  const { account: regularUser } = await store.createOrUpdateAccountForIdentity({
+    provider: 'google',
+    subject: 'g-reg',
+    email: 'reg@example.com',
+    name: 'Regular',
+  });
+
+  const meEmail = await (await worker.fetch(
+    req('/me', { headers: { Authorization: `Bearer ${await signSessionToken(env, ownerByEmail.id, 3600)}` } }),
+    env
+  )).json();
+  assert.equal(meEmail.entitlement.active, true);
+  assert.equal(meEmail.entitlement.plan, 'OWNER_LIFETIME');
+
+  const meDc = await (await worker.fetch(
+    req('/me', { headers: { Authorization: `Bearer ${await signSessionToken(env, ownerByDc.id, 3600)}` } }),
+    env
+  )).json();
+  assert.equal(meDc.entitlement.active, true);
+  assert.equal(meDc.entitlement.plan, 'OWNER_LIFETIME');
+
+  // Unauthorized /admin/grant-pro -> 401
+  const unauth = await worker.fetch(
+    req('/admin/grant-pro', { method: 'POST', body: { email: 'reg@example.com' } }),
+    env
+  );
+  assert.equal(unauth.status, 401);
+
+  // Authorized /admin/grant-pro by email -> upgrades regularUser
+  const grantRes = await (await worker.fetch(
+    req('/admin/grant-pro', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer admin-secret-999' },
+      body: { email: 'reg@example.com', plan: 'PRO_30D', days: 30 },
+    }),
+    env
+  )).json();
+  assert.equal(grantRes.ok, true);
+  assert.equal(grantRes.accountId, regularUser.id);
+  assert.equal(grantRes.entitlement.active, true);
+  assert.equal(grantRes.entitlement.plan, 'PRO_30D');
+});

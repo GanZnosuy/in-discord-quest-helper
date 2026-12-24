@@ -1648,7 +1648,7 @@
       `.agy-qh-hd{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid rgba(255,255,255,.08);background:linear-gradient(90deg,rgba(88,101,242,.18),rgba(56,189,248,.08))}.agy-qh-title{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:800;color:#fff}.agy-qh-orbs{font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;background:rgba(168,85,247,.2);border:1px solid rgba(192,132,252,.38);color:#e9d5ff}.agy-qh-quota{cursor:pointer;font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,.09);color:#cbd5e1;border:1px solid rgba(255,255,255,.16)}.agy-qh-quota.limit{background:rgba(239,68,68,.24);color:#fca5a5}.agy-qh-quota.pro{font-weight:800;background:linear-gradient(135deg,#a78bfa,#5865f2);color:#fff;border:0}.agy-qh-quota.locked{font-weight:800;background:rgba(239,68,68,.3);color:#fecaca;border-color:#ef4444}`,
       `.agy-qh-bar{display:flex;gap:6px;padding:9px 12px;border-bottom:1px solid rgba(255,255,255,.06);align-items:center;flex-wrap:wrap}.agy-qh-btn{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#e2e8f0;font:inherit;font-size:11.5px;font-weight:700;padding:5px 9px;border-radius:8px;cursor:pointer;transition:background .14s,border-color .14s}.agy-qh-btn:hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.28)}.agy-qh-btn.primary{background:linear-gradient(135deg,#5865f2,#6366f1);border-color:#818cf8;color:#fff}.agy-qh-btn.primary:hover{filter:brightness(1.1)}.agy-qh-btn.queued{background:rgba(16,185,129,.16);border-color:rgba(52,211,153,.4);color:#a7f3d0}.agy-qh-btn.danger{background:rgba(239,68,68,.18);border-color:rgba(248,113,113,.4);color:#fecaca}.agy-qh-btn.claim{background:linear-gradient(135deg,#059669,#10b981);border-color:#34d399;color:#fff}.agy-qh-btn.xs{padding:2px 6px;font-size:9.5px}.agy-qh-btn.sm{padding:5px 10px;font-size:11px;white-space:nowrap}.agy-qh-btn.link{padding:3px 8px}.agy-qh-btn.ad-cta{flex-shrink:0;padding:2px 7px;font-size:10.5px;background:#5865f2;border-color:#7289da;color:#fff}.agy-qh-btn.lk-copy{padding:7px 14px;font-size:11.5px}.agy-qh-btn.ov-cta{width:100%;max-width:330px;padding:11px 16px;font-size:13.5px;font-weight:800;border-radius:10px;background:linear-gradient(135deg,#5865f2,#a78bfa);border:0;color:#fff;box-shadow:0 10px 28px rgba(88,101,242,.45);margin-bottom:8px}`,
       `.agy-qh-chk{display:flex;align-items:center;gap:4px;font-size:11px;color:#cbd5e1;cursor:pointer}.agy-qh-chk.right{margin-left:auto;gap:5px}.agy-qh-pro-pill{font-size:8.5px;font-weight:800;padding:1px 4px;border-radius:4px;background:linear-gradient(135deg,#a78bfa,#5865f2);color:#fff;letter-spacing:.3px}`,
-      `.agy-qh-lic{padding:9px 10px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(88,101,242,.09);display:grid;gap:7px;font-size:11px}.agy-qh-acc{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:8px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.3)}.agy-qh-acc-l{display:flex;align-items:center;gap:6px;min-width:0;color:#d1fae5;font-size:11px;font-weight:700}.agy-qh-av{width:18px;height:18px;border-radius:50%;object-fit:cover;flex-shrink:0}.agy-qh-trunc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.agy-qh-acts{display:flex;gap:4px;flex-shrink:0}.agy-qh-login-row{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#cbd5e1}.agy-qh-codebox{padding:7px 10px;border-radius:8px;background:rgba(88,101,242,.2);border:1px solid rgba(167,139,250,.55);display:flex;align-items:center;justify-content:space-between;gap:8px}.agy-qh-code{color:#f5f3ff;font-size:11.5px;font-weight:800;letter-spacing:.06em}.agy-qh-code-sub{color:#fde68a;font-size:10px}.agy-qh-details{color:#94a3b8;font-size:10.5px}.agy-qh-sum{cursor:pointer;user-select:none}.agy-qh-det-in{display:grid;gap:6px;margin-top:6px}.agy-qh-hwid-row{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#cbd5e1;font-size:10px}.agy-qh-inp-row{display:flex;gap:6px}.agy-qh-warn-txt{font-size:10px;color:#fca5a5}`,
+      `.agy-qh-lic{padding:9px 10px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(88,101,242,.09);display:grid;gap:7px;font-size:11px}.agy-qh-accbar{padding:6px 10px;border-bottom:1px solid rgba(255,255,255,.07);background:rgba(88,101,242,.08);display:grid;gap:5px;font-size:11px}.agy-qh-acc{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:8px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.3)}.agy-qh-acc-l{display:flex;align-items:center;gap:6px;min-width:0;color:#d1fae5;font-size:11px;font-weight:700}.agy-qh-av{width:18px;height:18px;border-radius:50%;object-fit:cover;flex-shrink:0}.agy-qh-trunc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.agy-qh-acts{display:flex;gap:4px;flex-shrink:0}.agy-qh-login-row{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#cbd5e1}.agy-qh-codebox{padding:7px 10px;border-radius:8px;background:rgba(88,101,242,.2);border:1px solid rgba(167,139,250,.55);display:flex;align-items:center;justify-content:space-between;gap:8px}.agy-qh-code{color:#f5f3ff;font-size:11.5px;font-weight:800;letter-spacing:.06em}.agy-qh-code-sub{color:#fde68a;font-size:10px}.agy-qh-details{color:#94a3b8;font-size:10.5px}.agy-qh-sum{cursor:pointer;user-select:none}.agy-qh-det-in{display:grid;gap:6px;margin-top:6px}.agy-qh-hwid-row{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#cbd5e1;font-size:10px}.agy-qh-inp-row{display:flex;gap:6px}.agy-qh-warn-txt{font-size:10px;color:#fca5a5}`,
       `.agy-qh-tabs{display:flex;gap:4px;padding:7px 12px;border-bottom:1px solid rgba(255,255,255,.06)}.agy-qh-tab{flex:1;text-align:center;padding:5px 4px;border-radius:7px;font-size:11.5px;font-weight:700;color:#94a3b8;cursor:pointer;background:transparent;border:none}.agy-qh-tab.active{background:rgba(88,101,242,.24);color:#fff}.agy-qh-list{flex:1;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px;max-height:48vh}.agy-qh-sim-res{display:flex;flex-direction:column;gap:6px}.agy-qh-empty{padding:26px 12px;text-align:center;color:#94a3b8;font-size:12.5px}`,
       `.agy-qh-card{padding:10px 11px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.035);display:flex;flex-direction:column;gap:6px}.agy-qh-card.running{border-color:#38bdf8;background:rgba(56,189,248,.09)}.agy-qh-card.queued{border-color:rgba(52,211,153,.45);background:rgba(16,185,129,.06)}.agy-qh-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.agy-qh-qname{font-size:12.5px;font-weight:700;color:#f8fafc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.agy-qh-sub{font-size:11px;color:#94a3b8;display:flex;gap:6px;align-items:center;flex-wrap:wrap}.agy-qh-time{margin-left:auto}.agy-qh-tag{padding:1px 6px;border-radius:5px;background:rgba(148,163,184,.16);color:#cbd5e1;font-size:10.5px;font-weight:600}.agy-qh-tag.reward{background:rgba(168,85,247,.2);color:#e9d5ff}.agy-qh-tag.warn{background:rgba(245,158,11,.18);color:#fde68a}.agy-qh-prog{height:5px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden}.agy-qh-prog>i{display:block;height:100%;background:linear-gradient(90deg,#5865f2,#38bdf8);transition:width .3s ease}`,
       `.agy-qh-hwid-locked{position:absolute;inset:42px 0 0 0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:22px;background:radial-gradient(circle at 50% 0%,rgba(239,68,68,.35),rgba(12,13,20,.98) 62%);backdrop-filter:blur(12px);border-radius:0 0 14px 14px}.agy-qh-lk-badge{font-size:11px;font-weight:900;letter-spacing:.7px;padding:4px 12px;border-radius:999px;background:#ef4444;color:#fff;margin-bottom:10px}.agy-qh-lk-title{font-size:18px;font-weight:900;color:#fecaca;margin-bottom:8px}.agy-qh-lk-sub{font-size:12px;color:#cbd5e1;max-width:330px;line-height:1.5;margin-bottom:14px}.agy-qh-lk-code{font-family:monospace;font-size:12.5px;font-weight:800;padding:8px 14px;border-radius:8px;background:rgba(0,0,0,.45);border:1px solid rgba(239,68,68,.5);color:#fca5a5;margin-bottom:12px}`,
@@ -1686,7 +1686,8 @@
     return [
       state.panelOpen ? 1 : 0, state.activeTab, state.loading ? 1 : 0, state.sweepRunning ? 1 : 0, isBusy ? 1 : 0,
       state.autoPilot ? 1 : 0, state.achievementBypass ? 1 : 0, state.licenseDrawerOpen ? 1 : 0,
-      state.deviceLoginCode, state.adBreak ? 1 : 0, isProActive() ? 1 : 0, isHwidLocked() ? 1 : 0,
+      state.deviceLoginCode, state.sec.deviceAccount || state.sec.googleProfile ? 1 : 0, state.sec.plan,
+      state.adBreak ? 1 : 0, isProActive() ? 1 : 0, isHwidLocked() ? 1 : 0,
       getDailyQuestCount(), getFreeDailyLimit(), state.gameConcurrency, state.orbsBalance ?? 'null',
       todoList.length, claimList.length, doneList.length, totalQueued, manualSpoofs, rows,
     ].join('#');
@@ -1786,9 +1787,9 @@
     bar.append(achLbl, h('label', 'agy-qh-chk right', null, autoChk, h('span', '', 'Tự canh 24/7')));
     panel.appendChild(bar);
 
-    // 2b. Account Login Drawer
-    if (state.licenseDrawerOpen && !locked) {
-      const licBox = h('div', 'agy-qh-lic');
+    // 2a. Always-visible compact Account Bar (no need to click quota badge to find login)
+    if (!locked) {
+      const accBar = h('div', 'agy-qh-accbar');
       const activeAcc = state.sec.deviceAccount || state.sec.googleProfile;
       if (activeAcc) {
         const gpLeft = h('div', 'agy-qh-acc-l');
@@ -1801,19 +1802,25 @@
           state.sec.hasRefreshToken ? btn('agy-qh-btn xs', '↻', () => { refreshDeviceSession().catch(() => {}); }, 'Đồng bộ lại quyền Pro') : null,
           btn('agy-qh-btn xs', 'Đăng xuất', () => { unlinkGoogleAccount().catch(() => {}); })
         );
-        licBox.appendChild(h('div', 'agy-qh-acc', null, gpLeft, acts));
+        accBar.appendChild(h('div', 'agy-qh-acc', null, gpLeft, acts));
       } else {
-        licBox.appendChild(h('div', 'agy-qh-login-row', null,
-          h('span', '', proOn ? `👑 PRO (${state.sec.plan})` : 'Đăng nhập để tự động kích hoạt Pro theo tài khoản (không cần nhập HWID)'),
-          btn('agy-qh-btn primary sm', '🔐 Đăng nhập (Google / Discord)', () => { startDeviceLoginFlow().catch(() => {}); })
+        accBar.appendChild(h('div', 'agy-qh-login-row', null,
+          h('span', 'agy-qh-trunc', proOn ? `👑 PRO (${state.sec.plan}) · Đồng bộ sang Web` : 'Đồng bộ Pro giữa Discord & Web'),
+          btn('agy-qh-btn primary xs', '🔐 Đăng nhập (Google / Discord)', () => { startDeviceLoginFlow().catch(() => {}); })
         ));
       }
       if (state.deviceLoginCode) {
-        licBox.appendChild(h('div', 'agy-qh-codebox', null,
+        accBar.appendChild(h('div', 'agy-qh-codebox', null,
           h('span', 'agy-qh-code', `Mã xác nhận: ${state.deviceLoginCode}`),
-          h('span', 'agy-qh-code-sub', 'Đang chờ xác nhận trên trình duyệt...')
+          h('span', 'agy-qh-code-sub', 'Đang chờ xác nhận trên web...')
         ));
       }
+      panel.appendChild(accBar);
+    }
+
+    // 2b. Optional License / Voucher Drawer (toggled via quota badge)
+    if (state.licenseDrawerOpen && !locked) {
+      const licBox = h('div', 'agy-qh-lic');
       if (!proOn) {
         const copyBtn = btn('agy-qh-btn xs', 'Copy HWID', () => { try { navigator.clipboard.writeText(state.sec.hwid); copyBtn.textContent = 'Đã copy ✓'; } catch (_) {} });
         const licInp = h('input', 'agy-qh-inp sm'); licInp.placeholder = 'Dán mã quà tặng Ed25519 (IDQH1....)';
@@ -1827,6 +1834,9 @@
             h('div', 'agy-qh-warn-txt', state.licenseInputMsg || `⚠ Bảo vệ chống bypass: còn ${rem}/${maxS} lượt thử trước khi khóa thiết bị.`)
           )
         ));
+      } else {
+        const copyBtn = btn('agy-qh-btn xs', 'Copy HWID', () => { try { navigator.clipboard.writeText(state.sec.hwid); copyBtn.textContent = 'Đã copy ✓'; } catch (_) {} });
+        licBox.appendChild(h('div', 'agy-qh-hwid-row', null, h('span', '', `👑 ${state.sec.plan} · HWID: ${state.sec.hwid}`), copyBtn));
       }
       panel.appendChild(licBox);
     }
@@ -2087,7 +2097,9 @@
     state.deviceLoginCode = 'Đang tạo...';
     state.lastRenderSig = ''; renderUI();
     try {
-      const r = await postJson(`${apiBase}/device/start`, { hwid: state.sec.hwid, platform: 'pc' }, {}, 'device/start');
+      const r = getDiscordSaysRelay()
+        ? await relayPost('/sec/device-start', { apiBase }, '/sec/device-start')
+        : await postJson(`${apiBase}/device/start`, { hwid: state.sec.hwid, platform: 'pc' }, {}, 'device/start');
       if (state.disposed) return;
       const d = r.data || {};
       if (!r.ok || !d.ok || !d.deviceCode || !d.verifyUrl) {
@@ -2116,7 +2128,9 @@
             if (state.disposed) return;
             if (sr && sr.ok) applyRelaySecuritySnapshot(sr.data);
             else if (!getDiscordSaysRelay()) state.sec.deviceAccount = pd.account || null;
-            state.statusText = pd.cert ? `✓ Đã đăng nhập ${(pd.account && pd.account.name) || ''} — PRO đã kích hoạt!` : `✓ Đã đăng nhập ${(pd.account && pd.account.name) || ''} (gói Free)`;
+            state.statusText = (pd.cert || isProActive())
+              ? `✓ Đã đăng nhập ${(pd.account && pd.account.name) || ''} — PRO đã đồng bộ!`
+              : `✓ Đã đăng nhập ${(pd.account && pd.account.name) || ''} (gói Free)`;
             state.lastRenderSig = ''; syncQuestsFromStore(); renderUI();
           }
         } catch (_) {}

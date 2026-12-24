@@ -256,5 +256,43 @@ export async function handleAdminRoutes(request, env, store, pathname, _url, ip,
     return jsonResponse({ ok: true, hwid, plan, singleUse: true, count, keys }, 200, cors);
   }
 
+  // POST /admin/grant-pro — manually grant Pro entitlement to an account by accountId, email, or discordUserId
+  if (pathname === '/admin/grant-pro' && request.method === 'POST') {
+    const allowed = await checkRateLimit(env, ip, 'admin', 20);
+    if (!allowed) return jsonResponse({ ok: false, error: 'Too many requests' }, 429, cors);
+
+    const expected = String(env.ADMIN_API_KEY || '').trim();
+    const received = extractAuthToken(request);
+    if (!expected || !received || !timingSafeEqualStr(received, expected)) {
+      return jsonResponse({ ok: false, error: 'Unauthorized' }, 401, cors);
+    }
+    const body = await readJsonSafe(request);
+    if (!body) return jsonResponse({ ok: false, error: 'Invalid JSON' }, 400, cors);
+
+    let accountId = String(body.accountId || '').trim();
+    if (!accountId && body.email && typeof store.findAccountByEmail === 'function') {
+      const acc = await store.findAccountByEmail(body.email);
+      if (acc && acc.id) accountId = acc.id;
+    }
+    if (!accountId && body.discordUserId) {
+      const ident = await store.findIdentity('discord', String(body.discordUserId).trim());
+      if (ident && ident.accountId) accountId = ident.accountId;
+    }
+    if (!accountId) {
+      return jsonResponse({ ok: false, error: 'Account not found' }, 404, cors);
+    }
+    const account = await store.getAccount(accountId);
+    if (!account) {
+      return jsonResponse({ ok: false, error: 'Account not found' }, 404, cors);
+    }
+    const days = Number(body.days ?? 0);
+    if (!Number.isFinite(days) || days < 0 || days > 3650) {
+      return jsonResponse({ ok: false, error: 'Invalid days (must be 0..3650)' }, 400, cors);
+    }
+    const plan = String(body.plan || (days > 0 ? `PRO_${days}D` : 'PRO_LIFETIME')).trim();
+    const entitlement = await store.grantEntitlement(accountId, plan, days);
+    return jsonResponse({ ok: true, accountId, entitlement }, 200, cors);
+  }
+
   return null;
 }
