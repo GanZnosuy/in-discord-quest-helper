@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Configures Discord OAuth2 + Interactive Bot secrets on Cloudflare Worker
@@ -62,6 +62,20 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "register-discord-commands.mjs failed" }
     node tools/post-shop-message.mjs
     if ($LASTEXITCODE -ne 0) { throw "post-shop-message.mjs failed" }
+
+    # 4. Send quick test embed to #duyet-don (1584567097135202304) to confirm bot permissions
+    $adminCh = "1584567097135202304"
+    $testBody = @{
+        embeds = @(
+            @{
+                title = "✅ IDQH Admin Bot đã kết nối kênh duyệt đơn thành công!"
+                color = 0x22c55e
+                description = "Từ giờ mỗi khi khách báo chuyển khoản, bot sẽ gửi thẻ duyệt đơn **ngay tại đây** và **DM riêng cho Admin**."
+            }
+        )
+    } | ConvertTo-Json -Depth 5
+    Invoke-RestMethod -Uri "https://discord.com/api/v10/channels/$adminCh/messages" -Headers @{ Authorization = "Bot $plainBot"; "Content-Type" = "application/json" } -Method POST -Body ([System.Text.Encoding]::UTF8.GetBytes($testBody)) -TimeoutSec 15 | Out-Null
+    Write-Host "[+] Da gui tin nhan kiem tra vao #duyet-don ($adminCh)!" -ForegroundColor Green
 
     Write-Host ""
     Write-Host "[+] HOAN TAT! Bot Discord (#mua-pro, /mua, /trangthai) va '+ Lien ket Discord' da hoat dong!" -ForegroundColor Green

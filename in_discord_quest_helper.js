@@ -32,6 +32,9 @@
 
   const TIMINGS = Object.freeze({
     enrollSpacingMs: (fastCfg && fastCfg.enrollSpacingMs) || 1800,
+    antiBusyEnrollMs: fastCfg ? Number(fastCfg.antiBusyEnrollMs ?? 5) : 9500,
+    antiBusyWaveSize: fastCfg ? Number(fastCfg.antiBusyWaveSize ?? 3) : 3,
+    antiBusyWaveRestMs: fastCfg ? Number(fastCfg.antiBusyWaveRestMs ?? 20) : 55000,
     videoSpeedSec: 10,
     videoIntervalMs: (fastCfg && fastCfg.videoIntervalMs) || 10000,
     videoMaxFutureSec: 10,
@@ -52,6 +55,7 @@
     continuous: 'agy_ui_qhub_continuous_v1',
     gameConc: 'agy_ui_qhub_game_conc_v1',
     achBypass: 'agy_ui_qhub_ach_bypass_v1',
+    antiBusy: 'agy_ui_qhub_antibusy_v1',
     daily: 'agy_ui_qhub_daily_v1',
     sponsorCache: 'agy_ui_qhub_sponsor_v1',
     honeypot: 'agy_ui_qhub_license_v1_active',
@@ -98,6 +102,8 @@
     disposed: false, stopEpoch: 0, bootAttempts: 0, bootTimer: null, mods: null,
     panelOpen: false, activeTab: 'todo', quests: [], orbsBalance: null, loading: false,
     statusText: 'Sẵn sàng', autoPilot: false, autoPilotTimer: null, achievementBypass: true,
+    antiBusyShield: fastCfg ? Boolean(fastCfg.antiBusyShield) : true,
+    discordCooldownUntil: 0, discordCooldownReason: '', antiBusyWaveCount: 0,
     licenseDrawerOpen: false, licenseInputMsg: '', deviceLoginCode: '',
     sec: {
       hwid: fastCfg ? 'IDQH-0000-TEST-0000' : 'IDQH-LOCAL-INIT',
@@ -125,6 +131,7 @@
   let sponsorConfig = DEFAULT_SPONSOR;
   let importedVerifyKeyPromise = null;
   let devicePollTimer = null;
+  let antiBusyResumeTimer = null;
   let refreshInFlight = null;
   let enrollChain = Promise.resolve();
   let lastEnrollAt = 0;
@@ -133,6 +140,10 @@
     state.autoPilot = localStorage.getItem(KEYS.autopilot) === '1';
     const savedAch = localStorage.getItem(KEYS.achBypass);
     if (savedAch !== null) state.achievementBypass = savedAch === '1';
+    if (!fastCfg) {
+      const savedAb = localStorage.getItem(KEYS.antiBusy);
+      if (savedAb !== null) state.antiBusyShield = savedAb === '1';
+    }
     const savedConc = Number(localStorage.getItem(KEYS.gameConc) || '1');
     if (savedConc === 1 || savedConc === 2) state.gameConcurrency = savedConc;
     state.continuousMode = sessionStorage.getItem(KEYS.continuous) === '1';
@@ -297,9 +308,78 @@
   }
 
   const antiBlock = { strikes: 0, cooldownUntil: 0, lastReason: '' };
+  const isProAntiBusyActive = () => Boolean(isProActive() && state.antiBusyShield);
+
+  function parseFutureTimestamp(raw) {
+    if (!raw) return 0;
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      const ms = raw > 1e12 ? raw : raw * 1000;
+      return ms > Date.now() ? ms : 0;
+    }
+    if (typeof raw === 'string') {
+      const ms = Date.parse(raw);
+      if (Number.isFinite(ms) && ms > Date.now()) return ms;
+    }
+    return 0;
+  }
+
+  function detectDiscordBusyCooldown(mods, errOrBody) {
+    const now = Date.now();
+    // 1. Inspect QuestsStore if provided
+    const qs = mods && mods.QuestsStore;
+    if (qs) {
+      try {
+        const direct = qs.questEnrollmentBlockedUntil || qs.enrollmentBlockedUntil ||
+          (typeof qs.getQuestEnrollmentBlockedUntil === 'function' ? qs.getQuestEnrollmentBlockedUntil() : null);
+        const ms = parseFutureTimestamp(direct);
+        if (ms > now) return ms;
+      } catch (_) {}
+    }
+    // 2. Inspect API response or error payload
+    if (errOrBody && typeof errOrBody === 'object') {
+      const body = (errOrBody.body && typeof errOrBody.body === 'object') ? errOrBody.body : errOrBody;
+      const explicit = parseFutureTimestamp(body.quest_enrollment_blocked_until || body.enrollment_blocked_until);
+      if (explicit > now) return explicit;
+      const msg = String(body.message || body.error || errOrBody.message || '').toLowerCase();
+      if (/bận rộn|too many quests|enrollment.*limit|quest.*cooldown|busy/.test(msg)) {
+        const retrySec = Number(body.retry_after ?? body.retryAfter ?? errOrBody.retry_after ?? 0);
+        return now + (Number.isFinite(retrySec) && retrySec > 0 ? Math.min(86400, retrySec) * 1000 : 3600 * 1000);
+      }
+    }
+    return 0;
+  }
+
+  function armDiscordCooldown(untilMs, reason) {
+    if (!Number.isFinite(untilMs) || untilMs <= Date.now()) return;
+    state.discordCooldownUntil = Math.max(state.discordCooldownUntil, untilMs);
+    state.discordCooldownReason = reason || 'Discord tạm giới hạn nhận nhiệm vụ mới ("Bạn bận rộn quá!")';
+    if (isProAntiBusyActive() && !state.disposed) {
+      if (antiBusyResumeTimer !== null) clearTimeout(antiBusyResumeTimer);
+      const waitMs = Math.min(2147483000, Math.max(1000, state.discordCooldownUntil - Date.now() + 1500));
+      antiBusyResumeTimer = setTimeout(() => {
+        antiBusyResumeTimer = null;
+        if (state.disposed) return;
+        if (Date.now() >= state.discordCooldownUntil) {
+          state.discordCooldownUntil = 0;
+          state.discordCooldownReason = '';
+          if (isProAntiBusyActive() && !state.sweepRunning) {
+            state.statusText = '🛡️ Đã hết thời gian chờ Discord — Pro tự động chạy tiếp!';
+            runAllPendingQuests();
+          }
+          renderUI();
+        }
+      }, waitMs);
+      if (antiBusyResumeTimer && typeof antiBusyResumeTimer.unref === 'function') antiBusyResumeTimer.unref();
+    }
+    state.lastRenderSig = '';
+    renderUI();
+  }
 
   function classifyDiscordBlockError(err) {
     if (!err || typeof err !== 'object') return '';
+    if (detectDiscordBusyCooldown(null, err) > 0) {
+      return 'Discord báo "Bạn bận rộn quá!" — tạm nghỉ chờ mở khóa';
+    }
     const st = Number(err.status ?? err.statusCode ?? (err.body && err.body.status) ?? 0);
     const code = Number((err.body && err.body.code) ?? err.code ?? 0);
     const body = err.body && typeof err.body === 'object' ? err.body : null;
@@ -370,11 +450,14 @@
         if (isCancelled()) throw err;
         const blockReason = classifyDiscordBlockError(err);
         if (blockReason) {
+          const busyUntil = detectDiscordBusyCooldown(null, err);
+          if (busyUntil > 0) armDiscordCooldown(busyUntil, blockReason);
           const st = Number((err && (err.status ?? err.statusCode ?? (err.body && err.body.status))) || 0);
           if (st === 403) recordAntiBlockSignal(403, blockReason);
           const hardErr = err instanceof Error ? err : new Error(blockReason);
           hardErr.hardSkip = true;
           hardErr.blockReason = blockReason;
+          if (busyUntil > 0) hardErr.busyUntilMs = busyUntil;
           if (!hardErr.status && st) hardErr.status = st;
           throw hardErr;
         }
@@ -594,6 +677,8 @@
 
   function mergeApiQuestsIntoStore(apiBody) {
     const mods = discoverModules();
+    const busyMs = detectDiscordBusyCooldown(mods, apiBody);
+    if (busyMs > 0) armDiscordCooldown(busyMs);
     const qMap = mods && mods.QuestsStore && mods.QuestsStore.quests;
     const list = Array.isArray(apiBody) ? apiBody : (apiBody && Array.isArray(apiBody.quests) ? apiBody.quests : null);
     if (!qMap || !list || typeof qMap.get !== 'function' || typeof qMap.set !== 'function') return;
@@ -721,6 +806,8 @@
           { maxRetries: 3 }
         ).catch(() => null);
         if (qRes && qRes.body) mergeApiQuestsIntoStore(qRes.body);
+        const storeBusy = detectDiscordBusyCooldown(mods, qRes && qRes.body);
+        if (storeBusy > 0) armDiscordCooldown(storeBusy);
         if (typeof mods.actions.fetchQuestToDeliver === 'function') {
           await withTimeout(withCleanDiscordStack(() => mods.actions.fetchQuestToDeliver(mods.enums.questBarPlacement, 'QuestHome')), 10000, 'fetchQuestToDeliver').catch(() => {});
         }
@@ -764,9 +851,18 @@
       const recheckTs = readEnrolledTimestamp(mods, quest.id);
       if (recheckTs) return recheckTs;
 
-      const waitGap = TIMINGS.enrollSpacingMs - (Date.now() - lastEnrollAt);
+      if (state.discordCooldownUntil > Date.now()) {
+        const busyErr = new Error('Discord đang giới hạn nhận nhiệm vụ mới ("Bạn bận rộn quá!")');
+        busyErr.hardSkip = true;
+        busyErr.blockReason = 'Chờ hết cooldown Discord (quest đã nhận vẫn chạy bình thường)';
+        busyErr.busyUntilMs = state.discordCooldownUntil;
+        throw busyErr;
+      }
+
+      const spacingBase = isProAntiBusyActive() ? TIMINGS.antiBusyEnrollMs : TIMINGS.enrollSpacingMs;
+      const waitGap = spacingBase - (Date.now() - lastEnrollAt);
       if (waitGap > 0) {
-        const jitter = Math.floor(Math.random() * Math.min(350, Math.max(2, Math.ceil(TIMINGS.enrollSpacingMs * 0.2))));
+        const jitter = Math.floor(Math.random() * Math.min(isProAntiBusyActive() ? 1800 : 350, Math.max(2, Math.ceil(spacingBase * 0.25))));
         await bgClock.sleep(waitGap + jitter, isCancelled);
       }
       if (isCancelled && isCancelled()) throw new Error('Cancelled');
@@ -1390,7 +1486,7 @@
 
   // ==================== UNIFIED 3-LANE SCHEDULER ====================
   const LANES = {
-    video: { queueKey: 'videoQueue', workerKey: 'videoWorkers', maxConc: () => TIMINGS.maxVideoConcurrency, label: 'Video', run: executeVideoQuest },
+    video: { queueKey: 'videoQueue', workerKey: 'videoWorkers', maxConc: () => (isProAntiBusyActive() ? 1 : TIMINGS.maxVideoConcurrency), label: 'Video', run: executeVideoQuest },
     activity: {
       queueKey: 'activityQueue', workerKey: 'activityWorkers', maxConc: () => TIMINGS.maxActivityConcurrency, label: 'Activity',
       run: (qid) => {
@@ -1400,7 +1496,7 @@
         return pq && pq.taskKey === 'ACHIEVEMENT_IN_ACTIVITY' ? executeAchievementInActivityQuest(qid) : executePlayActivityQuest(qid);
       },
     },
-    game: { queueKey: 'gameQueue', workerKey: 'gameWorkers', maxConc: () => state.gameConcurrency, label: 'Game Quest', run: executeDesktopGameOrStreamQuest },
+    game: { queueKey: 'gameQueue', workerKey: 'gameWorkers', maxConc: () => (isProAntiBusyActive() ? 1 : state.gameConcurrency), label: 'Game Quest', run: executeDesktopGameOrStreamQuest },
   };
 
   const totalQueuedCount = () => state.videoQueue.length + state.activityQueue.length + state.gameQueue.length;
@@ -1529,7 +1625,22 @@
         await refreshAllData(true);
         if (sweepAborted()) break;
         if (!canRunMoreQuestsToday()) { hitDailyLimit = true; break; }
-        const candidates = state.quests.filter((q) => !q.completed && !q.expired && q.supported && !state.skippedQuests.has(q.id));
+        let candidates = state.quests.filter((q) => !q.completed && !q.expired && q.supported && !state.skippedQuests.has(q.id));
+        // During Discord's "Bạn bận rộn quá!" cooldown, only run already-enrolled quests
+        if (state.discordCooldownUntil > Date.now()) {
+          candidates = candidates.filter((q) => q.enrolled);
+        }
+        // PRO Anti-Busy Shield: prioritize enrolled -> highest Orbs -> expiring soonest
+        if (isProAntiBusyActive()) {
+          candidates = candidates.slice().sort(
+            (a, b) => (b.enrolled ? 1 : 0) - (a.enrolled ? 1 : 0) ||
+              (b.orbQty || 0) - (a.orbQty || 0) ||
+              (a.expiresAt || Infinity) - (b.expiresAt || Infinity)
+          );
+          if (candidates.length > TIMINGS.antiBusyWaveSize) {
+            candidates = candidates.slice(0, TIMINGS.antiBusyWaveSize);
+          }
+        }
         if (candidates.length === 0 && state.activeTasks.size === 0) break;
 
         let added = 0;
@@ -1549,6 +1660,16 @@
         if (sweepAborted() || hitDailyLimit || !canRunMoreQuestsToday()) {
           if (!canRunMoreQuestsToday()) hitDailyLimit = true;
           break;
+        }
+        if (isProAntiBusyActive() && state.discordCooldownUntil <= Date.now()) {
+          const morePending = state.quests.some((q) => !q.completed && !q.expired && q.supported && !state.skippedQuests.has(q.id));
+          if (morePending) {
+            state.antiBusyWaveCount++;
+            state.statusText = `🛡️ Chống "Bạn bận rộn quá!" (PRO): nghỉ hạ nhiệt ${Math.ceil(TIMINGS.antiBusyWaveRestMs / 1000)}s trước đợt tiếp...`;
+            renderUI();
+            await bgClock.sleep(TIMINGS.antiBusyWaveRestMs, sweepAborted);
+            continue;
+          }
         }
         await bgClock.sleep(TIMINGS.sweepDelayMs, sweepAborted);
       }
@@ -1648,7 +1769,7 @@
       `.agy-qh-hd{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid rgba(255,255,255,.08);background:linear-gradient(90deg,rgba(88,101,242,.18),rgba(56,189,248,.08))}.agy-qh-title{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:800;color:#fff}.agy-qh-orbs{font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;background:rgba(168,85,247,.2);border:1px solid rgba(192,132,252,.38);color:#e9d5ff}.agy-qh-quota{cursor:pointer;font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,.09);color:#cbd5e1;border:1px solid rgba(255,255,255,.16)}.agy-qh-quota.limit{background:rgba(239,68,68,.24);color:#fca5a5}.agy-qh-quota.pro{font-weight:800;background:linear-gradient(135deg,#a78bfa,#5865f2);color:#fff;border:0}.agy-qh-quota.locked{font-weight:800;background:rgba(239,68,68,.3);color:#fecaca;border-color:#ef4444}`,
       `.agy-qh-bar{display:flex;gap:6px;padding:9px 12px;border-bottom:1px solid rgba(255,255,255,.06);align-items:center;flex-wrap:wrap}.agy-qh-btn{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#e2e8f0;font:inherit;font-size:11.5px;font-weight:700;padding:5px 9px;border-radius:8px;cursor:pointer;transition:background .14s,border-color .14s}.agy-qh-btn:hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.28)}.agy-qh-btn.primary{background:linear-gradient(135deg,#5865f2,#6366f1);border-color:#818cf8;color:#fff}.agy-qh-btn.primary:hover{filter:brightness(1.1)}.agy-qh-btn.queued{background:rgba(16,185,129,.16);border-color:rgba(52,211,153,.4);color:#a7f3d0}.agy-qh-btn.danger{background:rgba(239,68,68,.18);border-color:rgba(248,113,113,.4);color:#fecaca}.agy-qh-btn.claim{background:linear-gradient(135deg,#059669,#10b981);border-color:#34d399;color:#fff}.agy-qh-btn.xs{padding:2px 6px;font-size:9.5px}.agy-qh-btn.sm{padding:5px 10px;font-size:11px;white-space:nowrap}.agy-qh-btn.link{padding:3px 8px}.agy-qh-btn.ad-cta{flex-shrink:0;padding:2px 7px;font-size:10.5px;background:#5865f2;border-color:#7289da;color:#fff}.agy-qh-btn.lk-copy{padding:7px 14px;font-size:11.5px}.agy-qh-btn.ov-cta{width:100%;max-width:330px;padding:11px 16px;font-size:13.5px;font-weight:800;border-radius:10px;background:linear-gradient(135deg,#5865f2,#a78bfa);border:0;color:#fff;box-shadow:0 10px 28px rgba(88,101,242,.45);margin-bottom:8px}`,
       `.agy-qh-chk{display:flex;align-items:center;gap:4px;font-size:11px;color:#cbd5e1;cursor:pointer}.agy-qh-chk.right{margin-left:auto;gap:5px}.agy-qh-pro-pill{font-size:8.5px;font-weight:800;padding:1px 4px;border-radius:4px;background:linear-gradient(135deg,#a78bfa,#5865f2);color:#fff;letter-spacing:.3px}`,
-      `.agy-qh-lic{padding:9px 10px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(88,101,242,.09);display:grid;gap:7px;font-size:11px}.agy-qh-accbar{padding:6px 10px;border-bottom:1px solid rgba(255,255,255,.07);background:rgba(88,101,242,.08);display:grid;gap:5px;font-size:11px}.agy-qh-acc{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:8px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.3)}.agy-qh-acc-l{display:flex;align-items:center;gap:6px;min-width:0;color:#d1fae5;font-size:11px;font-weight:700}.agy-qh-av{width:18px;height:18px;border-radius:50%;object-fit:cover;flex-shrink:0}.agy-qh-trunc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.agy-qh-acts{display:flex;gap:4px;flex-shrink:0}.agy-qh-login-row{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#cbd5e1}.agy-qh-codebox{padding:7px 10px;border-radius:8px;background:rgba(88,101,242,.2);border:1px solid rgba(167,139,250,.55);display:flex;align-items:center;justify-content:space-between;gap:8px}.agy-qh-code{color:#f5f3ff;font-size:11.5px;font-weight:800;letter-spacing:.06em}.agy-qh-code-sub{color:#fde68a;font-size:10px}.agy-qh-details{color:#94a3b8;font-size:10.5px}.agy-qh-sum{cursor:pointer;user-select:none}.agy-qh-det-in{display:grid;gap:6px;margin-top:6px}.agy-qh-hwid-row{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#cbd5e1;font-size:10px}.agy-qh-inp-row{display:flex;gap:6px}.agy-qh-warn-txt{font-size:10px;color:#fca5a5}`,
+      `.agy-qh-lic{padding:9px 10px;border-bottom:1px solid rgba(255,255,255,.08);background:rgba(88,101,242,.09);display:grid;gap:7px;font-size:11px}.agy-qh-accbar{padding:6px 10px;border-bottom:1px solid rgba(255,255,255,.07);background:rgba(88,101,242,.08);display:grid;gap:5px;font-size:11px}.agy-qh-coolbar{padding:6px 10px;border-bottom:1px solid rgba(245,158,11,.35);background:rgba(245,158,11,.14);color:#fde68a;font-size:11px;font-weight:700;line-height:1.35}.agy-qh-acc{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:8px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.3)}.agy-qh-acc-l{display:flex;align-items:center;gap:6px;min-width:0;color:#d1fae5;font-size:11px;font-weight:700}.agy-qh-av{width:18px;height:18px;border-radius:50%;object-fit:cover;flex-shrink:0}.agy-qh-trunc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.agy-qh-acts{display:flex;gap:4px;flex-shrink:0}.agy-qh-login-row{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#cbd5e1}.agy-qh-codebox{padding:7px 10px;border-radius:8px;background:rgba(88,101,242,.2);border:1px solid rgba(167,139,250,.55);display:flex;align-items:center;justify-content:space-between;gap:8px}.agy-qh-code{color:#f5f3ff;font-size:11.5px;font-weight:800;letter-spacing:.06em}.agy-qh-code-sub{color:#fde68a;font-size:10px}.agy-qh-details{color:#94a3b8;font-size:10.5px}.agy-qh-sum{cursor:pointer;user-select:none}.agy-qh-det-in{display:grid;gap:6px;margin-top:6px}.agy-qh-hwid-row{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#cbd5e1;font-size:10px}.agy-qh-inp-row{display:flex;gap:6px}.agy-qh-warn-txt{font-size:10px;color:#fca5a5}`,
       `.agy-qh-tabs{display:flex;gap:4px;padding:7px 12px;border-bottom:1px solid rgba(255,255,255,.06)}.agy-qh-tab{flex:1;text-align:center;padding:5px 4px;border-radius:7px;font-size:11.5px;font-weight:700;color:#94a3b8;cursor:pointer;background:transparent;border:none}.agy-qh-tab.active{background:rgba(88,101,242,.24);color:#fff}.agy-qh-list{flex:1;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:8px;max-height:48vh}.agy-qh-sim-res{display:flex;flex-direction:column;gap:6px}.agy-qh-empty{padding:26px 12px;text-align:center;color:#94a3b8;font-size:12.5px}`,
       `.agy-qh-card{padding:10px 11px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.035);display:flex;flex-direction:column;gap:6px}.agy-qh-card.running{border-color:#38bdf8;background:rgba(56,189,248,.09)}.agy-qh-card.queued{border-color:rgba(52,211,153,.45);background:rgba(16,185,129,.06)}.agy-qh-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.agy-qh-qname{font-size:12.5px;font-weight:700;color:#f8fafc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.agy-qh-sub{font-size:11px;color:#94a3b8;display:flex;gap:6px;align-items:center;flex-wrap:wrap}.agy-qh-time{margin-left:auto}.agy-qh-tag{padding:1px 6px;border-radius:5px;background:rgba(148,163,184,.16);color:#cbd5e1;font-size:10.5px;font-weight:600}.agy-qh-tag.reward{background:rgba(168,85,247,.2);color:#e9d5ff}.agy-qh-tag.warn{background:rgba(245,158,11,.18);color:#fde68a}.agy-qh-prog{height:5px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden}.agy-qh-prog>i{display:block;height:100%;background:linear-gradient(90deg,#5865f2,#38bdf8);transition:width .3s ease}`,
       `.agy-qh-hwid-locked{position:absolute;inset:42px 0 0 0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:22px;background:radial-gradient(circle at 50% 0%,rgba(239,68,68,.35),rgba(12,13,20,.98) 62%);backdrop-filter:blur(12px);border-radius:0 0 14px 14px}.agy-qh-lk-badge{font-size:11px;font-weight:900;letter-spacing:.7px;padding:4px 12px;border-radius:999px;background:#ef4444;color:#fff;margin-bottom:10px}.agy-qh-lk-title{font-size:18px;font-weight:900;color:#fecaca;margin-bottom:8px}.agy-qh-lk-sub{font-size:12px;color:#cbd5e1;max-width:330px;line-height:1.5;margin-bottom:14px}.agy-qh-lk-code{font-family:monospace;font-size:12.5px;font-weight:800;padding:8px 14px;border-radius:8px;background:rgba(0,0,0,.45);border:1px solid rgba(239,68,68,.5);color:#fca5a5;margin-bottom:12px}`,
@@ -1685,7 +1806,8 @@
     const rows = state.quests.map((q) => `${q.id}:${q.running ? 'R' : q.queued ? 'Q' + q.queueIndex : q.completed ? (q.claimed ? 'D' : 'C') : 'T'}:${q.skipReason}`).join('|');
     return [
       state.panelOpen ? 1 : 0, state.activeTab, state.loading ? 1 : 0, state.sweepRunning ? 1 : 0, isBusy ? 1 : 0,
-      state.autoPilot ? 1 : 0, state.achievementBypass ? 1 : 0, state.licenseDrawerOpen ? 1 : 0,
+      state.autoPilot ? 1 : 0, state.achievementBypass ? 1 : 0, state.antiBusyShield ? 1 : 0,
+      state.discordCooldownUntil > Date.now() ? 1 : 0, state.licenseDrawerOpen ? 1 : 0,
       state.deviceLoginCode, state.sec.deviceAccount || state.sec.googleProfile ? 1 : 0, state.sec.plan,
       state.adBreak ? 1 : 0, isProActive() ? 1 : 0, isHwidLocked() ? 1 : 0,
       getDailyQuestCount(), getFreeDailyLimit(), state.gameConcurrency, state.orbsBalance ?? 'null',
@@ -1782,9 +1904,24 @@
     });
     const achLbl = h('label', 'agy-qh-chk', null, achChk, h('span', '', 'Mốc Activity'), h('span', 'agy-qh-pro-pill', 'PRO'));
     achLbl.title = proOn ? 'PRO: Tự động hoàn thành ACHIEVEMENT_IN_ACTIVITY qua OAuth2 tạm' : 'Tính năng Pro: Nâng cấp Pro để mở khóa Mốc Activity';
+    const abChk = h('input'); abChk.type = 'checkbox'; abChk.checked = isProAntiBusyActive();
+    abChk.addEventListener('change', () => {
+      if (!isProActive()) {
+        abChk.checked = false;
+        state.statusText = '👑 Lá chắn chống "Bạn bận rộn quá!" & tự chạy tiếp sau cooldown chỉ dành cho bản Pro';
+        openSafeExternalUrl('https://ganznosuy.github.io/in-discord-quest-helper/#pro');
+        renderUI();
+        return;
+      }
+      state.antiBusyShield = abChk.checked;
+      try { localStorage.setItem(KEYS.antiBusy, state.antiBusyShield ? '1' : '0'); } catch (_) {}
+      state.lastRenderSig = ''; renderUI();
+    });
+    const abLbl = h('label', 'agy-qh-chk', null, abChk, h('span', '', '🛡️ Chống "Tại sao ư?"'), h('span', 'agy-qh-pro-pill', 'PRO'));
+    abLbl.title = proOn ? 'PRO: Chạy chậm nhịp 1x, ưu tiên quest Orbs cao & đã nhận, tự chạy tiếp khi hết cooldown' : 'Tính năng Pro: Chống thông báo "Bạn bận rộn quá!"';
     const autoChk = h('input'); autoChk.type = 'checkbox'; autoChk.checked = state.autoPilot;
     autoChk.addEventListener('change', () => configureAutoPilot(autoChk.checked));
-    bar.append(achLbl, h('label', 'agy-qh-chk right', null, autoChk, h('span', '', 'Tự canh 24/7')));
+    bar.append(achLbl, abLbl, h('label', 'agy-qh-chk right', null, autoChk, h('span', '', 'Tự canh 24/7')));
     panel.appendChild(bar);
 
     // 2a. Always-visible compact Account Bar (no need to click quota badge to find login)
@@ -1816,6 +1953,18 @@
         ));
       }
       panel.appendChild(accBar);
+    }
+
+    // 2a-bis. Discord "Bạn bận rộn quá!" Cooldown Banner
+    if (state.discordCooldownUntil > Date.now()) {
+      const remSec = Math.max(0, Math.ceil((state.discordCooldownUntil - Date.now()) / 1000));
+      const hh = String(Math.floor(remSec / 3600)).padStart(2, '0');
+      const mm = String(Math.floor((remSec % 3600) / 60)).padStart(2, '0');
+      const ss = String(remSec % 60).padStart(2, '0');
+      const coolMsg = isProAntiBusyActive()
+        ? `🛡️ Discord báo "Bạn bận rộn quá!" — còn ${hh}:${mm}:${ss} · Pro sẽ tự chạy tiếp khi mở khóa (quest đã nhận vẫn chạy bình thường)`
+        : `⏳ Discord báo "Bạn bận rộn quá!" — còn ${hh}:${mm}:${ss} · Nâng cấp Pro để bật lá chắn tránh bị chặn & tự chạy tiếp`;
+      panel.appendChild(h('div', 'agy-qh-coolbar', coolMsg));
     }
 
     // 2b. Optional License / Voucher Drawer (toggled via quota badge)
@@ -2506,6 +2655,7 @@
     if (state.disposed) return;
     state.disposed = true; state.queueAbort = true;
     clearDevicePollTimer();
+    if (antiBusyResumeTimer !== null) { clearTimeout(antiBusyResumeTimer); antiBusyResumeTimer = null; }
     if (state.bootTimer !== null) { clearTimeout(state.bootTimer); state.bootTimer = null; }
     if (state.uiTimer !== null) { clearInterval(state.uiTimer); state.uiTimer = null; }
     if (state.autoPilotTimer !== null) { clearInterval(state.autoPilotTimer); state.autoPilotTimer = null; }
@@ -2547,7 +2697,7 @@
       stopAll: () => stopAllActive(),
       waitForIdle: (timeoutMs = 0) => waitForAllLanesIdle(timeoutMs),
       activateLicense: (tokenStr) => activateLicenseKey(tokenStr),
-      getSecurityState: () => ({ ...state.sec, locked: isHwidLocked(), pro: isProActive(), maxStrikes: getMaxBypassStrikes(), dailyCount: getDailyQuestCount(), antiBlock: { ...antiBlock } }),
+      getSecurityState: () => ({ ...state.sec, locked: isHwidLocked(), pro: isProActive(), maxStrikes: getMaxBypassStrikes(), dailyCount: getDailyQuestCount(), antiBlock: { ...antiBlock }, antiBusyActive: isProAntiBusyActive(), discordCooldownUntil: state.discordCooldownUntil }),
       dispose,
     }),
     configurable: true, enumerable: false, writable: false,

@@ -983,3 +983,109 @@ test('OWNER_EMAILS and ADMIN_DISCORD_USER_IDS auto-grant OWNER_LIFETIME on GET /
   assert.equal(grantRes.entitlement.active, true);
   assert.equal(grantRes.entitlement.plan, 'PRO_30D');
 });
+
+test('Modmail 2-card DM receipt + Admin DM alerts + rate5 button interaction', async () => {
+  const { signSessionToken } = await import('../src/lib/crypto.js');
+  const origFetch = globalThis.fetch;
+  const discordCalls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('discord.com/api/v10/')) {
+      const body = init.body ? JSON.parse(init.body) : null;
+      discordCalls.push({ url: u, method: init.method || 'GET', body });
+      if (u.endsWith('/users/@me/channels')) {
+        return new Response(JSON.stringify({ id: `dm-${body.recipient_id}` }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ id: `msg-${discordCalls.length}` }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return origFetch(url, init);
+  };
+  try {
+    const { publicKey: dcPub, privateKey: dcPriv } = crypto.generateKeyPairSync('ed25519');
+    const rawPubHex = dcPub.export({ type: 'spki', format: 'der' }).subarray(-32).toString('hex');
+    const env = makeEnv({
+      DISCORD_BOT_TOKEN: 'bot-tok-test',
+      DISCORD_CLIENT_ID: '123456789012345678',
+      DISCORD_CLIENT_SECRET: 'dc-secret-test',
+      DISCORD_PUBLIC_KEY: rawPubHex,
+      ADMIN_CHANNEL_ID: '1584567097135202304',
+      ADMIN_DISCORD_USER_IDS: '111222333444555666',
+      SESSION_SECRET: 'session-secret-modmail',
+      REQUIRE_AUTH_FOR_ORDERS: 'true',
+      PAYMENT_MODE: 'zalopay_manual',
+    });
+    const store = (await import('../src/lib/db.js')).createStore(env);
+    const { account } = await store.createOrUpdateAccountForIdentity({
+      provider: 'discord',
+      subject: '222333444555666777',
+      name: 'BuyerDC',
+    });
+    const buyerTok = await signSessionToken(env, account.id, 3600);
+
+    // 1. Order created via website attaches linked discordUserId
+    const created = await (await worker.fetch(
+      req('/order/create', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${buyerTok}` },
+        body: { plan: 'PRO_30D' },
+      }),
+      env
+    )).json();
+    assert.equal(created.ok, true);
+
+    // 2. notify-paid sends BOTH #duyet-don channel message AND direct Admin DM
+    discordCalls.length = 0;
+    const notifyRes = await (await worker.fetch(
+      req('/order/notify-paid', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${buyerTok}` },
+        body: { orderCode: created.orderCode, note: 'Da chuyen ZaloPay' },
+      }),
+      env
+    )).json();
+    assert.equal(notifyRes.ok, true);
+    assert.equal(notifyRes.notified, true);
+    assert.ok(discordCalls.some((c) => c.url.includes('/channels/1584567097135202304/messages')), 'Must alert admin channel');
+    assert.ok(discordCalls.some((c) => c.url.includes('/channels/dm-111222333444555666/messages')), 'Must DM admin directly');
+
+    // 3. Approving order sends 2 Modmail-style DM cards to buyer (full key + buttons)
+    discordCalls.length = 0;
+    const approveRes = await worker.fetch(
+      req('/admin/approve', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-secret-999' },
+        body: { orderCode: created.orderCode },
+      }),
+      env
+    );
+    assert.equal(approveRes.status, 200);
+    const buyerDms = discordCalls.filter((c) => c.url.includes('/channels/dm-222333444555666777/messages'));
+    assert.equal(buyerDms.length, 2, 'Must send 2 Modmail-style DM messages to buyer');
+    assert.match(buyerDms[0].body.embeds[0].title, /Nạp tiền thành công/);
+    assert.match(buyerDms[1].body.embeds[0].title, /Lịch Sử Mua Hàng/);
+    assert.match(buyerDms[1].body.embeds[0].description, /IDQH1\./, 'Card 2 must include full IDQH1 key inside codeblock');
+    assert.equal(buyerDms[1].body.components[0].components[0].custom_id, `rate5:${created.orderCode}`);
+
+    // 4. Clicking rate5: button updates button to disabled "Đã đánh giá 5 ⭐"
+    const rawInt = JSON.stringify({
+      type: 3,
+      user: { id: '222333444555666777' },
+      data: { custom_id: `rate5:${created.orderCode}` },
+    });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const sig = crypto.sign(null, Buffer.from(ts + rawInt), dcPriv).toString('hex');
+    const rateRes = await (await worker.fetch(
+      new Request('https://worker.test/discord/interactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Signature-Ed25519': sig, 'X-Signature-Timestamp': ts },
+        body: rawInt,
+      }),
+      env
+    )).json();
+    assert.equal(rateRes.type, 7);
+    assert.equal(rateRes.data.components[0].components[0].disabled, true);
+    assert.match(rateRes.data.components[0].components[0].label, /Đã đánh giá 5/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

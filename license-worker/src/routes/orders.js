@@ -33,6 +33,13 @@ export async function approveOrderRecord(env, store, order, { sourceLabel = 'Adm
   let ent = null;
   if (order.accountId) {
     ent = await store.grantEntitlement(order.accountId, order.plan, order.days);
+    if (!order.discordUserId && typeof store.listIdentities === 'function') {
+      try {
+        const idents = await store.listIdentities(order.accountId);
+        const dc = (idents || []).find((i) => i && i.provider === 'discord' && i.subject);
+        if (dc) order.discordUserId = String(dc.subject);
+      } catch (_) {}
+    }
   }
 
   // Also mint Ed25519 backup key (bound to HWID if supplied, else ANY single-use voucher)
@@ -105,6 +112,15 @@ export async function handleOrderRoutes(request, env, store, pathname, url, ip, 
       code = generateOrderCode();
     }
 
+    let discordUserId = '';
+    if (auth.account && typeof store.listIdentities === 'function') {
+      try {
+        const idents = await store.listIdentities(auth.account.id);
+        const dc = (idents || []).find((i) => i && i.provider === 'discord' && i.subject);
+        if (dc) discordUserId = String(dc.subject);
+      } catch (_) {}
+    }
+
     const order = {
       code,
       status: 'PENDING',
@@ -118,6 +134,7 @@ export async function handleOrderRoutes(request, env, store, pathname, url, ip, 
       accountId: auth.account ? auth.account.id : '',
       ownerUid: auth.firebaseUser ? auth.firebaseUser.uid : (auth.account ? auth.account.id : ''),
       ownerName: auth.account ? auth.account.displayName || '' : '',
+      discordUserId,
       createdAt: new Date().toISOString(),
       paidAt: null,
       exp: 0,
@@ -290,7 +307,8 @@ export async function handleOrderRoutes(request, env, store, pathname, url, ip, 
     if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(notice);
     else await notice;
 
-    return jsonResponse({ ok: true, status: 'WAITING_CONFIRM', orderCode: code }, 200, cors);
+    const notified = Boolean(env.DISCORD_BOT_TOKEN || env.ADMIN_DISCORD_WEBHOOK || env.RESEND_API_KEY);
+    return jsonResponse({ ok: true, status: 'WAITING_CONFIRM', orderCode: code, notified }, 200, cors);
   }
 
   return null;

@@ -11,6 +11,7 @@ import {
   extractAuthToken,
   extractOrderCode,
   generateOrderCode,
+  getPublicSiteUrl,
   jsonResponse,
   NOTIFY_COOLDOWN_MS,
   ORDER_CODE_RE,
@@ -393,6 +394,38 @@ export async function handleWebhookRoutes(request, env, store, pathname, _url, i
         });
         return jsonResponse(
           { type: 4, data: { flags: 64, content: `📦 **Đơn hàng của bạn:**\n${lines.join('\n')}` } },
+          200,
+          cors
+        );
+      }
+
+      const rateMatch = interaction.data.custom_id.match(/^rate5:(IDQH[0-9]{6})$/);
+      if (rateMatch && ORDER_CODE_RE.test(rateMatch[1])) {
+        const code = rateMatch[1];
+        const order = await store.getOrder(code);
+        if (order && callerId) {
+          const ident = await store.findIdentity('discord', callerId);
+          const isOwner = order.discordUserId === callerId || (ident && order.accountId === ident.accountId);
+          if (!isOwner && order.discordUserId) {
+            return jsonResponse({ type: 4, data: { content: '⛔ Đơn này không thuộc tài khoản Discord của bạn.', flags: 64 } }, 200, cors);
+          }
+        }
+        return jsonResponse(
+          {
+            type: 7,
+            data: {
+              components: [
+                {
+                  type: 1,
+                  components: [
+                    { type: 2, style: 2, label: 'Đã đánh giá 5 ⭐', disabled: true, custom_id: `rated:${code}` },
+                    { type: 2, style: 5, label: 'Ticket hỗ trợ', emoji: { name: '📩' }, url: 'https://discord.com/channels/1557757431369703444/1584581427846971603' },
+                    { type: 2, style: 5, label: 'Mở Web', emoji: { name: '🌐' }, url: getPublicSiteUrl(env) },
+                  ],
+                },
+              ],
+            },
+          },
           200,
           cors
         );

@@ -4,7 +4,28 @@
  * - Fallback to Discord Webhook (`allowed_mentions: { parse: [] }`)
  * - Email notifications via Resend (owner alerts + buyer confirmation)
  */
-import { sanitizeWebhookText } from './http.js';
+import { getPublicSiteUrl, sanitizeWebhookText } from './http.js';
+
+function formatVnDateTime(dateInput, sep = ' ') {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  const ms = Number.isNaN(d.getTime()) ? Date.now() : d.getTime();
+  // Shift to UTC+7 (Asia/Ho_Chi_Minh) deterministically in Workers runtime
+  const vn = new Date(ms + 7 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(vn.getUTCDate())}/${pad(vn.getUTCMonth() + 1)}/${vn.getUTCFullYear()}${sep}${pad(vn.getUTCHours())}:${pad(vn.getUTCMinutes())}:${pad(vn.getUTCSeconds())}`;
+}
+
+async function sendAdminDiscordDMs(env, payload) {
+  const ids = String(env.ADMIN_DISCORD_USER_IDS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => /^\d{15,22}$/.test(s));
+  let anySent = false;
+  for (const uid of ids) {
+    if (await sendDiscordDM(env, uid, payload)) anySent = true;
+  }
+  return anySent;
+}
 
 async function sendResend(env, { to, subject, text }) {
   const apiKey = String(env.RESEND_API_KEY || '').trim();
@@ -96,7 +117,7 @@ export async function notifyAdminOrderPending(env, order, note = '', label = 'Kh
   const safeCode = sanitizeWebhookText(order.code, 16);
   const amountStr = Number(order.amount || 0).toLocaleString('vi-VN') + 'đ';
 
-  const botSent = await sendDiscordBotMessage(env, {
+  const adminCardPayload = {
     embeds: [
       {
         title: `🔔 ${sanitizeWebhookText(label, 120)}`,
@@ -120,10 +141,14 @@ export async function notifyAdminOrderPending(env, order, note = '', label = 'Kh
         ],
       },
     ],
-  });
+  };
 
-  if (!botSent) {
-    await sendDiscordWebhook(
+  const channelSent = await sendDiscordBotMessage(env, adminCardPayload);
+  const adminDmSent = await sendAdminDiscordDMs(env, adminCardPayload);
+
+  let webhookSent = false;
+  if (!channelSent) {
+    webhookSent = await sendDiscordWebhook(
       env,
       [
         `🔔 **${sanitizeWebhookText(label, 120)}**`,
@@ -137,9 +162,10 @@ export async function notifyAdminOrderPending(env, order, note = '', label = 'Kh
     );
   }
 
+  let emailSent = false;
   const adminEmail = String(env.ADMIN_NOTIFY_EMAIL || '').trim();
   if (adminEmail) {
-    await sendResend(env, {
+    emailSent = await sendResend(env, {
       to: adminEmail,
       subject: `[IDQH] Cần duyệt đơn ${safeCode} (${amountStr})`,
       text: [
@@ -152,6 +178,7 @@ export async function notifyAdminOrderPending(env, order, note = '', label = 'Kh
       ].filter(Boolean).join('\n'),
     });
   }
+  return { channelSent, adminDmSent, webhookSent, emailSent };
 }
 
 export async function notifyAdminUnmatchedPayment(env, payment) {
@@ -196,25 +223,56 @@ export async function notifyOrderApproved(env, order, sourceLabel = 'Admin đã 
   }
 
   if (order.discordUserId) {
-    const expTxt = order.exp === 0 ? 'Trọn đời' : new Date(order.exp * 1000).toISOString().slice(0, 10);
+    const expTxt = order.exp === 0 ? 'Trọn đời ∞' : `Hạn ${new Date(order.exp * 1000).toISOString().slice(0, 10)}`;
+    const planLabel = sanitizeWebhookText(order.planLabel || order.plan, 40);
+    const paidAt = order.paidAt || Date.now();
+    const siteUrl = getPublicSiteUrl(env);
+    const keyBlock = order.licenseKey
+      ? String(order.licenseKey).trim()
+      : 'Tài khoản Discord này đã được cấp Pro tự động — chỉ cần mở app và đăng nhập!';
+
+    // Card 1: Modmail-style green payment confirmation embed
     await sendDiscordDM(env, order.discordUserId, {
       embeds: [
         {
-          title: `✅ Đơn #${safeCode} đã được duyệt — Đã lên Pro!`,
+          title: '✅ Nạp tiền thành công',
           color: 0x22c55e,
           description: [
-            `• **Gói**: **${sanitizeWebhookText(order.planLabel || order.plan, 40)}**`,
-            `• **Hạn sử dụng**: **${expTxt}**`,
+            `Đã nạp: **${amountStr}**`,
+            `Gói: **${planLabel}**`,
+            `Nội dung: \`${safeCode}\``,
+            `Mã đơn: \`${safeCode}\``,
+          ].join('\n'),
+          footer: { text: formatVnDateTime(paidAt, ' ') },
+        },
+      ],
+    });
+
+    // Card 2: Modmail-style dark "Lịch Sử Mua Hàng" embed with full license key & buttons
+    await sendDiscordDM(env, order.discordUserId, {
+      embeds: [
+        {
+          title: 'Lịch Sử Mua Hàng',
+          color: 0x2b2d31,
+          description: [
+            `📝 **${planLabel}** | \`${amountStr}\``,
             '',
-            '**Hướng dẫn kích hoạt (30 giây):**',
-            '1. Mở app **Discord Quest Helper** (PC hoặc Mobile).',
-            '2. Bấm **Đăng nhập (Google / Discord)** → chọn tài khoản **Discord này**.',
-            '3. Pro sẽ **tự động mở khóa**, không cần nhập HWID hay key!',
+            `\`\`\`text\n${keyBlock}\n\`\`\``,
             '',
-            '🌐 Web tải app & quản lý thiết bị: https://ganznosuy.github.io/in-discord-quest-helper/',
-            order.licenseKey ? `\n🔑 *Khóa dự phòng 1 lần (nếu cần nhập tay):* \`${order.licenseKey.slice(0, 120)}...\`` : '',
-          ].filter(Boolean).join('\n'),
-          timestamp: new Date().toISOString(),
+            `💰 **Hiệu lực:** \`${sanitizeWebhookText(order.plan, 32)} · ${expTxt}\``,
+            '🔐 Mở app **Discord Quest Helper** → **Đăng nhập (Google / Discord)** là tự lên Pro (khóa trên dùng dự phòng 1 lần).',
+          ].join('\n'),
+          footer: { text: `Thời gian: ${formatVnDateTime(paidAt, ' - ')}` },
+        },
+      ],
+      components: [
+        {
+          type: 1,
+          components: [
+            { type: 2, style: 2, label: 'Đánh giá 5 ★', emoji: { name: '⭐' }, custom_id: `rate5:${safeCode}` },
+            { type: 2, style: 5, label: 'Ticket hỗ trợ', emoji: { name: '📩' }, url: 'https://discord.com/channels/1557757431369703444/1584581427846971603' },
+            { type: 2, style: 5, label: 'Mở Web', emoji: { name: '🌐' }, url: siteUrl },
+          ],
         },
       ],
     });

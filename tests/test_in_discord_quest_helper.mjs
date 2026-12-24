@@ -1389,3 +1389,66 @@ test('10. Always-visible account bar renders Login button without clicking quota
   const btns = accBar.querySelectorAll('button');
   assert.ok(btns.some((b) => /Đăng nhập/.test(b.textContent)), 'Login button must be visible without opening quota drawer');
 });
+
+test('11. PRO Anti-Busy Shield: Free cannot enable; Pro prioritizes enrolled+high-Orbs, respects cooldown, shows banner', async (t) => {
+  // Case A: Free tier -> antiBusyActive must stay false
+  const hFree = createDiscordHarness({ initialQuests: [] });
+  hFree.window[Symbol.for('agy.ui.qhub.test_timings')] = {
+    ...hFree.window[Symbol.for('agy.ui.qhub.test_timings')],
+    antiBusyShield: true,
+    proToken: '',
+  };
+  hFree.window[Symbol.for('agy.ui.qhub.relay')] = {
+    url: 'http://127.0.0.1:49999',
+    token: 'tok',
+    sec: { hwid: 'IDQH-0000-TEST-0000', pro: false, locked: false, strikes: 0, maxStrikes: 5, plan: 'FREE', exp: 0, dailyCount: 0 },
+  };
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), hFree.context);
+  const apiFree = hFree.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => apiFree.dispose());
+  assert.equal(apiFree.getSecurityState().antiBusyActive, false, 'Free tier must NOT activate PRO Anti-Busy Shield');
+
+  // Case B: Pro tier -> quest_enrollment_blocked_until skips unenrolled quests without calling /enroll, completes enrolled quest, renders .agy-qh-coolbar
+  const futureIso = new Date(Date.now() + 3600 * 1000).toISOString();
+  const qEnrolled = makeQuest('ab_enr', 'WATCH_VIDEO', 15, 'app-e', { enrolled: true });
+  const qLocked = makeQuest('ab_lock', 'WATCH_VIDEO', 15, 'app-l', { enrolled: false });
+  const hPro = createDiscordHarness({ initialQuests: [qLocked, qEnrolled] });
+  hPro.window[Symbol.for('agy.ui.qhub.test_timings')] = {
+    ...hPro.window[Symbol.for('agy.ui.qhub.test_timings')],
+    antiBusyShield: true,
+    antiBusyEnrollMs: 5,
+    antiBusyWaveRestMs: 10,
+  };
+  hPro.window[Symbol.for('agy.ui.qhub.relay')] = {
+    url: 'http://127.0.0.1:49999',
+    token: 'tok',
+    sec: { hwid: 'IDQH-0000-TEST-0000', pro: true, locked: false, strikes: 0, maxStrikes: 5, plan: 'PRO_LIFETIME', exp: 0, dailyCount: 0 },
+  };
+  let enrollCalls = 0;
+  const origGet = hPro.api.get.bind(hPro.api);
+  const origPost = hPro.api.post.bind(hPro.api);
+  hPro.api.get = async (req) => {
+    if (req.url === '/quests/@me') {
+      const base = await origGet(req);
+      return { ...base, body: { ...base.body, quest_enrollment_blocked_until: futureIso } };
+    }
+    return origGet(req);
+  };
+  hPro.api.post = async (req) => {
+    if (req.url.includes('/enroll')) enrollCalls++;
+    return origPost(req);
+  };
+  vm.runInContext(fs.readFileSync(HELPER_PATH, 'utf8'), hPro.context);
+  const apiPro = hPro.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => apiPro.dispose());
+  assert.equal(apiPro.getSecurityState().antiBusyActive, true, 'PRO tier with shield enabled must report antiBusyActive=true');
+
+  apiPro.toggle();
+  await apiPro.runAll();
+  assert.equal(enrollCalls, 0, 'Must NOT call /enroll while Discord quest_enrollment_blocked_until is active');
+  assert.ok(hPro.questMap.get('ab_enr')?.userStatus?.completedAt, 'Already-enrolled quest must still complete during cooldown');
+  assert.ok(!hPro.questMap.get('ab_lock')?.userStatus?.completedAt, 'Unenrolled quest must wait until cooldown expires');
+  assert.ok(apiPro.getSecurityState().discordCooldownUntil > Date.now(), 'discordCooldownUntil must be armed');
+  const coolBar = hPro.document.getElementById('agy-qhub-panel').querySelector('.agy-qh-coolbar');
+  assert.ok(coolBar && /Bạn bận rộn quá!/.test(coolBar.textContent), 'Cooldown warning banner must be rendered');
+});
