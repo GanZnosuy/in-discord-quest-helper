@@ -36,6 +36,7 @@ $baseUrl = "https://raw.githubusercontent.com/$Repo/$Branch"
 $files = @(
     "discord_core_hook.js",
     "in_discord_quest_helper.js",
+    "in_discord_quest_helper.sig",
     "install_discord_hook.ps1",
     "uninstall_discord_hook.ps1"
 )
@@ -156,7 +157,8 @@ foreach ($name in $files) {
     Write-Step "Downloading $name..."
     Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -TimeoutSec 30
     $info = Get-Item -LiteralPath $tmp
-    if ($info.Length -lt 100) {
+    $minBytes = if ($name -eq "in_discord_quest_helper.sig") { 64 } else { 100 }
+    if ($info.Length -lt $minBytes) {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
         throw "Downloaded file '$name' is unexpectedly small ($($info.Length) bytes)."
     }

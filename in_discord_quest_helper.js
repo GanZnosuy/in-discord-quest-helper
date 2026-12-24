@@ -2360,27 +2360,97 @@
     try { window.open(u, '_blank', 'noopener,noreferrer'); } catch (_) {}
   }
 
+  async function verifySignedConfigPayload(signature) {
+    if (!signature || typeof signature !== 'object') return null;
+    if (signature.alg !== 'Ed25519') return null;
+    const payloadB64 = String(signature.payload || '').trim();
+    const sigB64 = String(signature.sig || '').trim();
+    if (!payloadB64 || !sigB64) return null;
+    try {
+      const sigBytes = b64ToBytes(sigB64);
+      if (sigBytes.length !== 64) return null;
+      const ok = await crypto.subtle.verify(
+        'Ed25519',
+        await getEd25519VerifyKey(),
+        sigBytes,
+        new TextEncoder().encode(`IDQHC.${payloadB64}`)
+      );
+      if (!ok) return null;
+      const parsed = JSON.parse(new TextDecoder().decode(b64ToBytes(payloadB64)));
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  let sponsorConfigVerified = false;
+  function applySponsorConfig(rawCfg, verified) {
+    if (!rawCfg || typeof rawCfg !== 'object') return;
+    const sanitized = sanitizeSponsorConfig(rawCfg);
+    if (verified) {
+      sponsorConfig = sanitized;
+      sponsorConfigVerified = true;
+    } else if (sponsorConfigVerified) {
+      // Never allow unsigned fallback ads.json to loosen security/quota fields from a verified /config
+      sponsorConfig = {
+        ...sponsorConfig,
+        enabled: sanitized.enabled,
+        label: sanitized.label,
+        text: sanitized.text,
+        cta: sanitized.cta,
+        url: sanitized.url,
+        interstitial: sanitized.interstitial,
+      };
+    } else {
+      sponsorConfig = sanitized;
+    }
+    try {
+      localStorage.setItem(KEYS.sponsorCache, JSON.stringify({ ts: Date.now(), verified: sponsorConfigVerified, cfg: sponsorConfig }));
+    } catch (_) {}
+    if (isRemoteHwidBlocked(state.sec.hwid)) {
+      state.sec.locked = true; state.sec.lockReason = 'HWID thiết bị này đã bị khóa trên hệ thống'; state.sec.pro = false;
+    }
+    if (state.panelOpen) { state.lastRenderSig = ''; renderUI(); }
+  }
+
+  async function fetchRemoteConfig() {
+    const cfgUrl = `${getWorkerApiBase()}/config`;
+    try {
+      const res = await withTimeout(fetch(cfgUrl, { cache: 'no-store' }), TIMINGS.requestTimeoutMs, 'worker/config');
+      if (res && res.ok) {
+        const data = await res.json();
+        const verifiedCfg = await verifySignedConfigPayload(data && data.signature);
+        if (verifiedCfg) {
+          applySponsorConfig(verifiedCfg, true);
+          return;
+        }
+      }
+    } catch (_) {}
+    try {
+      const res = await withTimeout(fetch(SPONSOR_URL, { cache: 'no-store' }), TIMINGS.requestTimeoutMs, 'ads.json');
+      if (res && res.ok) {
+        const cfg = await res.json();
+        if (cfg && typeof cfg === 'object') applySponsorConfig(cfg, false);
+      }
+    } catch (_) {}
+  }
+
   function getActiveSponsorConfig() {
     if (!sponsorLoaded) {
       sponsorLoaded = true;
       try {
         const cached = JSON.parse(localStorage.getItem(KEYS.sponsorCache) || 'null');
-        if (cached && cached.cfg && Date.now() - (cached.ts || 0) < 6 * 3600 * 1000) sponsorConfig = sanitizeSponsorConfig(cached.cfg);
+        if (cached && cached.cfg && Date.now() - (cached.ts || 0) < 6 * 3600 * 1000) {
+          sponsorConfig = sanitizeSponsorConfig(cached.cfg);
+          sponsorConfigVerified = Boolean(cached.verified);
+        }
       } catch (_) {}
-      const shouldFetch = typeof fetch === 'function' && ((typeof location !== 'undefined' && /^https:/i.test(location.href || '') && !fastCfg) || (fastCfg && fastCfg.enableSponsorFetch === true));
+      const shouldFetch = typeof fetch === 'function' && (
+        (typeof location !== 'undefined' && /^https:/i.test(location.href || '') && !fastCfg) ||
+        (fastCfg && (fastCfg.enableSponsorFetch === true || fastCfg.enableConfigFetch === true))
+      );
       if (shouldFetch) {
-        withTimeout(fetch(SPONSOR_URL, { cache: 'no-store' }), TIMINGS.requestTimeoutMs, 'ads.json')
-          .then((r) => (r && r.ok ? r.json() : null))
-          .then((cfg) => {
-            if (!cfg || typeof cfg !== 'object') return;
-            sponsorConfig = sanitizeSponsorConfig(cfg);
-            try { localStorage.setItem(KEYS.sponsorCache, JSON.stringify({ ts: Date.now(), cfg: sponsorConfig })); } catch (_) {}
-            if (isRemoteHwidBlocked(state.sec.hwid)) {
-              state.sec.locked = true; state.sec.lockReason = 'HWID thiết bị này đã bị khóa trên hệ thống'; state.sec.pro = false;
-            }
-            if (state.panelOpen) { state.lastRenderSig = ''; renderUI(); }
-          })
-          .catch(() => {});
+        fetchRemoteConfig().catch(() => {});
       }
     }
     return sponsorConfig;

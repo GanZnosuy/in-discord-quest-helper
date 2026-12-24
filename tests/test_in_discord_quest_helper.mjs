@@ -1284,3 +1284,94 @@ test('8. AdBreak layout safety: panel.style.position is never stuck at fixed dur
   await runPromise;
   assert.notEqual(panel.style.position, 'fixed', 'panel.style.position must remain clean after ad break');
 });
+
+test('9. Worker GET /config Ed25519 verification accepts valid signed payload and protects verified limits on tamper', async (t) => {
+  const { generateKeyPairSync, sign } = await import('node:crypto');
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const spkiB64 = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const patchedHelper = fs
+    .readFileSync(HELPER_PATH, 'utf8')
+    .replace(/const PUBLIC_SPKI_B64 = '[^']+';/, `const PUBLIC_SPKI_B64 = '${spkiB64}';`);
+
+  const signCfg = (obj) => {
+    const payload = Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
+    const sig = sign(null, Buffer.from(`IDQHC.${payload}`, 'utf8'), privateKey).toString('base64url');
+    return { payload, sig, alg: 'Ed25519' };
+  };
+
+  // Case A: valid Ed25519-signed /config is accepted, cached as verified, and ads.json is NOT requested
+  const hOk = createDiscordHarness({ initialQuests: [] });
+  hOk.window[Symbol.for('agy.ui.qhub.test_timings')] = {
+    ...hOk.window[Symbol.for('agy.ui.qhub.test_timings')],
+    enableConfigFetch: true,
+    freeDailyLimit: undefined,
+  };
+  const fetchedUrlsOk = [];
+  const goodCfg = {
+    enabled: true,
+    label: 'VERIFIED',
+    text: 'Signed from Worker',
+    cta: 'Upgrade',
+    url: 'https://ganznosuy.github.io/in-discord-quest-helper/#pro',
+    freeDailyLimit: 3,
+    maxBypassStrikes: 4,
+    blockedHwids: ['IDQH-BAD0-0000-0001'],
+  };
+  hOk.context.fetch = async (url) => {
+    fetchedUrlsOk.push(String(url));
+    if (String(url).endsWith('/config')) {
+      return { ok: true, status: 200, async json() { return { ok: true, config: { freeDailyLimit: 999 }, signature: signCfg(goodCfg) }; } };
+    }
+    throw new Error('Unexpected fallback fetch: ' + url);
+  };
+  vm.runInContext(patchedHelper, hOk.context);
+  const apiOk = hOk.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => apiOk.dispose());
+
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(fetchedUrlsOk.length, 1, 'Must fetch only Worker /config when signature is valid');
+  assert.match(fetchedUrlsOk[0], /\/config$/);
+  const cachedOk = JSON.parse(hOk.context.localStorage.getItem('agy_ui_qhub_sponsor_v1') || 'null');
+  assert.equal(cachedOk.verified, true);
+  assert.equal(cachedOk.cfg.freeDailyLimit, 3, 'Must trust signed payload, NOT unsigned data.config');
+  assert.equal(cachedOk.cfg.maxBypassStrikes, 4);
+  assert.deepEqual(cachedOk.cfg.blockedHwids, ['IDQH-BAD0-0000-0001']);
+
+  // Case B: tampered /config signature is rejected; unsigned ads.json cannot override verified security limits
+  const hTamper = createDiscordHarness({ initialQuests: [] });
+  hTamper.window[Symbol.for('agy.ui.qhub.test_timings')] = {
+    ...hTamper.window[Symbol.for('agy.ui.qhub.test_timings')],
+    enableConfigFetch: true,
+    freeDailyLimit: undefined,
+  };
+  hTamper.context.localStorage.setItem('agy_ui_qhub_sponsor_v1', JSON.stringify({
+    ts: Date.now(),
+    verified: true,
+    cfg: goodCfg,
+  }));
+  const fetchedUrlsTamper = [];
+  const badSig = signCfg({ ...goodCfg, freeDailyLimit: 99 });
+  badSig.sig = (badSig.sig[0] === 'A' ? 'B' : 'A') + badSig.sig.slice(1);
+  hTamper.context.fetch = async (url) => {
+    fetchedUrlsTamper.push(String(url));
+    if (String(url).endsWith('/config')) {
+      return { ok: true, status: 200, async json() { return { ok: true, config: { freeDailyLimit: 999 }, signature: badSig }; } };
+    }
+    if (String(url).endsWith('/ads.json')) {
+      return { ok: true, status: 200, async json() { return { text: 'Fallback banner', freeDailyLimit: 50, maxBypassStrikes: 20, blockedHwids: [] }; } };
+    }
+    throw new Error('Unexpected fetch: ' + url);
+  };
+  vm.runInContext(patchedHelper, hTamper.context);
+  const apiTamper = hTamper.document.documentElement[Symbol.for('agy.ui.qhub.v131')];
+  t.after(() => apiTamper.dispose());
+
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(fetchedUrlsTamper.length, 2, 'Should fall back to ads.json when /config signature fails');
+  const cachedTamper = JSON.parse(hTamper.context.localStorage.getItem('agy_ui_qhub_sponsor_v1') || 'null');
+  assert.equal(cachedTamper.verified, true);
+  assert.equal(cachedTamper.cfg.text, 'Fallback banner', 'Display banner may update from fallback');
+  assert.equal(cachedTamper.cfg.freeDailyLimit, 3, 'Unsigned fallback must NOT loosen verified freeDailyLimit');
+  assert.equal(cachedTamper.cfg.maxBypassStrikes, 4, 'Unsigned fallback must NOT loosen verified maxBypassStrikes');
+  assert.deepEqual(cachedTamper.cfg.blockedHwids, ['IDQH-BAD0-0000-0001'], 'Unsigned fallback must NOT clear verified blockedHwids');
+});

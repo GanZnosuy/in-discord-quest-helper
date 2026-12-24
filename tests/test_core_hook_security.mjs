@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,27 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK_SRC = path.join(ROOT, 'discord_core_hook.js');
+const REAL_PAYLOAD_SRC = path.join(ROOT, 'in_discord_quest_helper.js');
+const REAL_SIG_SRC = path.join(ROOT, 'in_discord_quest_helper.sig');
+
+function signPayloadForTest(privateKey, code) {
+  const normalized = String(code || '').replace(/\r\n/g, '\n');
+  const hashHex = crypto.createHash('sha256').update(normalized, 'utf8').digest('hex');
+  return crypto.sign(null, Buffer.from(`IDQHP.${hashHex}`, 'utf8'), privateKey).toString('base64url');
+}
+
+function createEphemeralTestHook(hookDir, stubCode) {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const spkiB64 = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const patchedHook = fs
+    .readFileSync(HOOK_SRC, 'utf8')
+    .replace(/const PUBLIC_SPKI_B64 = '[^']+';/, `const PUBLIC_SPKI_B64 = '${spkiB64}';`);
+  const hookCopy = path.join(hookDir, 'discord_core_hook.js');
+  fs.writeFileSync(hookCopy, patchedHook, 'utf8');
+  fs.writeFileSync(path.join(hookDir, 'in_discord_quest_helper.js'), stubCode, 'utf8');
+  fs.writeFileSync(path.join(hookDir, 'in_discord_quest_helper.sig'), signPayloadForTest(privateKey, stubCode), 'utf8');
+  return { hookCopy, publicKey, privateKey };
+}
 
 function runDirectHookHarness(bodyJs, tmpDir) {
   const localApp = path.join(tmpDir, 'LocalAppData');
@@ -18,7 +40,7 @@ function runDirectHookHarness(bodyJs, tmpDir) {
   fs.mkdirSync(hookDir, { recursive: true });
   const hookCopy = path.join(hookDir, 'discord_core_hook.js');
   if (!fs.existsSync(hookCopy)) {
-    fs.copyFileSync(HOOK_SRC, hookCopy);
+    createEphemeralTestHook(hookDir, '/*noop*/');
   }
   const runnerPath = path.join(tmpDir, `runner_${Date.now()}_${Math.random().toString(16).slice(2)}.cjs`);
   const code = `
@@ -55,14 +77,8 @@ Module._load = function (request, parent, isMain) {
   }
   return origLoad.apply(this, arguments);
 };
-// Dummy payload file so injectIntoWebContents fires with relay config (opt-in dev mode for test stub)
 const fs = require('fs');
 const path = require('path');
-const hookDir = ${JSON.stringify(hookDir)};
-if (!process.env.IDQH_NO_DEV_MODE) {
-  fs.writeFileSync(path.join(hookDir, '.dev_mode'), '1', 'utf8');
-}
-fs.writeFileSync(path.join(hookDir, 'in_discord_quest_helper.js'), '/*noop*/', 'utf8');
 require(${JSON.stringify(hookCopy)});
 function extractRelayCfg(js) {
   const marker = "window[Symbol.for('agy.ui.qhub.relay')]={";
@@ -245,24 +261,94 @@ test('discord_core_hook: Google link enforces origin, nonce lockout, avatar whit
   }
 });
 
-test('discord_core_hook: rejects tampered payload without .dev_mode and enforces Pro 403 on /acf/authorize', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'idqh-hook-integrity-'));
-  try {
-    // 1. Without .dev_mode, dummy payload hash mismatch MUST block injection
-    const blocked = runDirectHookHarness(`
-      await new Promise((r) => setTimeout(r, 400));
-      if (globalThis.__CAPTURED_RELAY__) {
-        throw new Error('Expected tampered payload injection to be blocked without .dev_mode');
+function runInjectionProbe(hookDir, tmpDir) {
+  const runner = path.join(tmpDir, `probe_${Date.now()}_${Math.random().toString(16).slice(2)}.cjs`);
+  fs.writeFileSync(runner, `
+    const Module = require('module');
+    const origLoad = Module._load;
+    globalThis.__INJECTED__ = false;
+    Module._load = function (req) {
+      if (req === 'electron') {
+        return {
+          app: { on() {} },
+          BrowserWindow: { getAllWindows: () => [{ webContents: { isDestroyed: () => false, getURL: () => 'https://discord.com/channels/@me', on() {}, executeJavaScript() { globalThis.__INJECTED__ = true; return Promise.resolve(); } } }] },
+        };
       }
-      console.log('INTEGRITY_BLOCK_OK');
-    `, tmpDir);
-    // Run with IDQH_NO_DEV_MODE via inline env wrapper
-    assert.equal(typeof blocked.status, 'number');
+      return origLoad.apply(this, arguments);
+    };
+    require(${JSON.stringify(path.join(hookDir, 'discord_core_hook.js'))});
+    setTimeout(() => {
+      console.log(globalThis.__INJECTED__ ? 'INJECTED=true' : 'INJECTED=false');
+      process.exit(0);
+    }, 300);
+  `, 'utf8');
+  return spawnSync(process.execPath, [runner], { encoding: 'utf8', timeout: 8000 });
+}
+
+test('discord_core_hook: enforces Ed25519 payload sig (ignores .dev_mode) and Pro 403 on /acf/authorize', () => {
+  // 1. Real production hook + real signed payload MUST inject cleanly
+  const realTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'idqh-hook-real-'));
+  try {
+    const hookDir = path.join(realTmp, 'hook');
+    fs.mkdirSync(hookDir, { recursive: true });
+    fs.copyFileSync(HOOK_SRC, path.join(hookDir, 'discord_core_hook.js'));
+    fs.copyFileSync(REAL_PAYLOAD_SRC, path.join(hookDir, 'in_discord_quest_helper.js'));
+    fs.copyFileSync(REAL_SIG_SRC, path.join(hookDir, 'in_discord_quest_helper.sig'));
+    const okReal = runInjectionProbe(hookDir, realTmp);
+    assert.equal(okReal.status, 0, `Real sig probe failed: ${okReal.stderr}\n${okReal.stdout}`);
+    assert.match(okReal.stdout, /INJECTED=true/, 'Production hook must accept valid signed in_discord_quest_helper.sig');
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(realTmp, { recursive: true, force: true });
   }
 
-  // Dedicated clean run strictly without .dev_mode + dedicated /acf/authorize 403 check
+  // 2. Missing .sig with .dev_mode present MUST still be blocked
+  const missTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'idqh-hook-nosig-'));
+  try {
+    const hookDir = path.join(missTmp, 'hook');
+    fs.mkdirSync(hookDir, { recursive: true });
+    fs.copyFileSync(HOOK_SRC, path.join(hookDir, 'discord_core_hook.js'));
+    fs.writeFileSync(path.join(hookDir, 'in_discord_quest_helper.js'), '/*tampered*/', 'utf8');
+    fs.writeFileSync(path.join(hookDir, '.dev_mode'), '1', 'utf8');
+    const r = runInjectionProbe(hookDir, missTmp);
+    assert.equal(r.status, 0, `Missing-sig probe crashed: ${r.stderr}`);
+    assert.match(r.stdout, /INJECTED=false/, '.dev_mode must NOT bypass missing .sig');
+  } finally {
+    fs.rmSync(missTmp, { recursive: true, force: true });
+  }
+
+  // 3. Forged .sig from another Ed25519 key with .dev_mode present MUST be blocked
+  const forgeTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'idqh-hook-forge-'));
+  try {
+    const hookDir = path.join(forgeTmp, 'hook');
+    fs.mkdirSync(hookDir, { recursive: true });
+    const rogue = crypto.generateKeyPairSync('ed25519');
+    fs.copyFileSync(HOOK_SRC, path.join(hookDir, 'discord_core_hook.js'));
+    fs.writeFileSync(path.join(hookDir, 'in_discord_quest_helper.js'), '/*forged*/', 'utf8');
+    fs.writeFileSync(path.join(hookDir, 'in_discord_quest_helper.sig'), signPayloadForTest(rogue.privateKey, '/*forged*/'), 'utf8');
+    fs.writeFileSync(path.join(hookDir, '.dev_mode'), '1', 'utf8');
+    const r = runInjectionProbe(hookDir, forgeTmp);
+    assert.equal(r.status, 0, `Forged-sig probe crashed: ${r.stderr}`);
+    assert.match(r.stdout, /INJECTED=false/, 'Forged Ed25519 signature must be blocked even with .dev_mode');
+  } finally {
+    fs.rmSync(forgeTmp, { recursive: true, force: true });
+  }
+
+  // 4. Modified payload reusing valid .sig MUST be blocked
+  const modTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'idqh-hook-mod-'));
+  try {
+    const hookDir = path.join(modTmp, 'hook');
+    fs.mkdirSync(hookDir, { recursive: true });
+    createEphemeralTestHook(hookDir, '/*original*/');
+    fs.writeFileSync(path.join(hookDir, 'in_discord_quest_helper.js'), '/*modified*/', 'utf8');
+    fs.writeFileSync(path.join(hookDir, '.dev_mode'), '1', 'utf8');
+    const r = runInjectionProbe(hookDir, modTmp);
+    assert.equal(r.status, 0, `Modified-payload probe crashed: ${r.stderr}`);
+    assert.match(r.stdout, /INJECTED=false/, 'Modified payload must fail detached Ed25519 verification');
+  } finally {
+    fs.rmSync(modTmp, { recursive: true, force: true });
+  }
+
+  // 5. /acf/authorize still returns 403 without Pro license
   const tmpDir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'idqh-hook-acf-'));
   try {
     const acfRes = runDirectHookHarness(`
@@ -281,40 +367,5 @@ test('discord_core_hook: rejects tampered payload without .dev_mode and enforces
     assert.match(acfRes.stdout, /ACF_403_OK/);
   } finally {
     fs.rmSync(tmpDir2, { recursive: true, force: true });
-  }
-
-  // Real strict check without .dev_mode
-  const tmpDir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'idqh-hook-tamper-'));
-  try {
-    const hookDir = path.join(tmpDir3, 'hook');
-    fs.mkdirSync(hookDir, { recursive: true });
-    fs.copyFileSync(HOOK_SRC, path.join(hookDir, 'discord_core_hook.js'));
-    fs.writeFileSync(path.join(hookDir, 'in_discord_quest_helper.js'), '/*tampered*/', 'utf8');
-    const runner = path.join(tmpDir3, 'tamper.cjs');
-    fs.writeFileSync(runner, `
-      const Module = require('module');
-      const origLoad = Module._load;
-      globalThis.__INJECTED__ = false;
-      Module._load = function (req, p, m) {
-        if (req === 'electron') {
-          return {
-            app: { on() {} },
-            BrowserWindow: { getAllWindows: () => [{ webContents: { isDestroyed: () => false, getURL: () => 'https://discord.com/channels/@me', on() {}, executeJavaScript() { globalThis.__INJECTED__ = true; return Promise.resolve(); } } }] },
-          };
-        }
-        return origLoad.apply(this, arguments);
-      };
-      require(${JSON.stringify(path.join(hookDir, 'discord_core_hook.js'))});
-      setTimeout(() => {
-        if (globalThis.__INJECTED__) { console.error('INJECTED_TAMPERED'); process.exit(1); }
-        console.log('TAMPER_BLOCKED_OK');
-        process.exit(0);
-      }, 300);
-    `, 'utf8');
-    const r = spawnSync(process.execPath, [runner], { encoding: 'utf8', timeout: 8000 });
-    assert.equal(r.status, 0, `Tamper test failed: ${r.stderr}\n${r.stdout}`);
-    assert.match(r.stdout, /TAMPER_BLOCKED_OK/);
-  } finally {
-    fs.rmSync(tmpDir3, { recursive: true, force: true });
   }
 });

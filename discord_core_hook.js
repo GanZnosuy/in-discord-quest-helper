@@ -24,10 +24,9 @@ Object.defineProperty(process, HOOK_SYM, {
 });
 
 const PAYLOAD_FILE = path.join(__dirname, 'in_discord_quest_helper.js');
+const PAYLOAD_SIG_FILE = path.join(__dirname, 'in_discord_quest_helper.sig');
 const LICENSE_FILE = path.join(__dirname, 'license.key');
 const DISABLED_MARKER = path.join(__dirname, '.hook_disabled');
-const DEV_MODE_MARKER = path.join(__dirname, '.dev_mode');
-const PAYLOAD_SHA256 = 'da30aa36b898981fe0ebf0a373b48574650c932560262f8a3d7fae4c79af6752';
 const HOOKED_WC = new WeakSet();
 const NUMERIC_ID = /^\d+$/;
 const MAX_BODY_BYTES = 65536;
@@ -43,7 +42,7 @@ const PUBLIC_KEY_OBJ = crypto.createPublicKey({
   type: 'spki',
 });
 
-let payloadCache = { mtimeMs: -1, code: '' };
+let payloadCache = { mtimeMs: -1, sigMtimeMs: -1, code: '', sig: '' };
 let relayInfo = null;
 let cachedIdentity = null;
 
@@ -811,36 +810,54 @@ function startLoopbackRelay() {
   return relayInfo;
 }
 
-function isDevMode() {
+function verifyPayloadIntegrity(code, sigB64Url) {
   try {
-    return fs.existsSync(DEV_MODE_MARKER);
+    if (!code || typeof code !== 'string') return false;
+    const rawSig = String(sigB64Url || '').trim();
+    if (!rawSig || !/^[A-Za-z0-9_-]{80,100}$/.test(rawSig)) return false;
+    const sigBytes = Buffer.from(rawSig, 'base64url');
+    if (sigBytes.length !== 64) return false;
+    const normalized = code.replace(/\r\n/g, '\n');
+    const hashHex = crypto.createHash('sha256').update(normalized, 'utf8').digest('hex');
+    const message = Buffer.from(`IDQHP.${hashHex}`, 'utf8');
+    return crypto.verify(null, message, PUBLIC_KEY_OBJ, sigBytes);
   } catch (_) {
     return false;
   }
 }
 
-function verifyPayloadIntegrity(code) {
-  if (isDevMode()) return true;
-  if (!PAYLOAD_SHA256) return true;
-  const normalized = String(code || '').replace(/\r\n/g, '\n');
-  const actual = crypto.createHash('sha256').update(normalized, 'utf8').digest('hex');
-  return safeEqualStr(actual, PAYLOAD_SHA256);
-}
-
 function readPayloadCached(cb) {
   fs.stat(PAYLOAD_FILE, (stErr, st) => {
     if (stErr || !st || !st.isFile()) return cb(null);
-    if (payloadCache.code && payloadCache.mtimeMs === st.mtimeMs) {
-      return cb(verifyPayloadIntegrity(payloadCache.code) ? payloadCache.code : null);
-    }
-    fs.readFile(PAYLOAD_FILE, 'utf8', (rdErr, code) => {
-      if (rdErr || !code) return cb(null);
-      if (!verifyPayloadIntegrity(code)) {
-        payloadCache = { mtimeMs: -1, code: '' };
+    fs.stat(PAYLOAD_SIG_FILE, (sigStErr, sigSt) => {
+      if (sigStErr || !sigSt || !sigSt.isFile()) {
+        payloadCache = { mtimeMs: -1, sigMtimeMs: -1, code: '', sig: '' };
         return cb(null);
       }
-      payloadCache = { mtimeMs: st.mtimeMs, code };
-      cb(code);
+      if (
+        payloadCache.code &&
+        payloadCache.sig &&
+        payloadCache.mtimeMs === st.mtimeMs &&
+        payloadCache.sigMtimeMs === sigSt.mtimeMs
+      ) {
+        return cb(verifyPayloadIntegrity(payloadCache.code, payloadCache.sig) ? payloadCache.code : null);
+      }
+      fs.readFile(PAYLOAD_FILE, 'utf8', (rdErr, code) => {
+        if (rdErr || !code) return cb(null);
+        fs.readFile(PAYLOAD_SIG_FILE, 'utf8', (sigRdErr, sigText) => {
+          if (sigRdErr || !sigText) {
+            payloadCache = { mtimeMs: -1, sigMtimeMs: -1, code: '', sig: '' };
+            return cb(null);
+          }
+          const sig = sigText.trim();
+          if (!verifyPayloadIntegrity(code, sig)) {
+            payloadCache = { mtimeMs: -1, sigMtimeMs: -1, code: '', sig: '' };
+            return cb(null);
+          }
+          payloadCache = { mtimeMs: st.mtimeMs, sigMtimeMs: sigSt.mtimeMs, code, sig };
+          cb(code);
+        });
+      });
     });
   });
 }
@@ -912,10 +929,16 @@ function installHook() {
     let watchTimer = null;
     try {
       const watcher = fs.watch(__dirname, { persistent: false }, (_ev, filename) => {
-        if (filename && filename !== 'in_discord_quest_helper.js' && filename !== 'license.key') return;
+        if (
+          filename &&
+          filename !== 'in_discord_quest_helper.js' &&
+          filename !== 'in_discord_quest_helper.sig' &&
+          filename !== 'license.key'
+        ) return;
         clearTimeout(watchTimer);
         watchTimer = setTimeout(() => {
           payloadCache.mtimeMs = -1;
+          payloadCache.sigMtimeMs = -1;
           broadcastAllWindows(electron);
         }, 350);
       });
