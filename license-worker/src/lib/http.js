@@ -8,6 +8,7 @@ export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const USER_CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 
 export const PLANS = {
+  PRO_7D: { amount: 10000, days: 7, label: 'Pro 7 ngày' },
   PRO_30D: { amount: 29000, days: 30, label: 'Pro 30 ngày' },
   PRO_90D: { amount: 69000, days: 90, label: 'Pro 90 ngày' },
   PRO_LIFETIME: { amount: 149000, days: 0, label: 'Pro Trọn đời' },

@@ -972,6 +972,7 @@
 
         <div class="billing-bar" data-reveal>
           <div class="seg" style="margin:0">
+            <button type="button" data-plan="week">7 Ngày</button>
             <button type="button" data-plan="month">Tháng</button>
             <button type="button" data-plan="quarter">3 Tháng</button>
             <button type="button" class="active" data-plan="life">Trọn đời ★</button>
@@ -1117,6 +1118,7 @@
           <label style="display:grid;gap:4px;font-size:12.5px;color:var(--sub)">
             Gói bản quyền
             <select id="co-plan" style="background:#0c0d13;border:1px solid var(--line-hi);border-radius:10px;padding:9px 11px;color:var(--text);font-size:13.5px">
+              <option value="PRO_7D">Pro 7 ngày — 10.000đ (Dùng thử)</option>
               <option value="PRO_30D">Pro 30 ngày — 29.000đ</option>
               <option value="PRO_90D">Pro 90 ngày — 69.000đ</option>
               <option value="PRO_LIFETIME" selected>Pro Trọn đời — 149.000đ (Phổ biến)</option>
@@ -1433,8 +1435,8 @@
 
     // Pricing switcher
     const PRICES = {
-      vnd: { month: ['29.000đ', '/ tháng', 'LINH HOẠT'], quarter: ['69.000đ', '/ 3 tháng', 'TIẾT KIỆM 20%'], life: ['149.000đ', '/ trọn đời', 'PHỔ BIẾN NHẤT'] },
-      usd: { month: ['$2', '/ month', 'FLEXIBLE'], quarter: ['$5', '/ 3 months', 'SAVE 17%'], life: ['$9', '/ lifetime', 'BEST VALUE'] },
+      vnd: { week: ['10.000đ', '/ 7 ngày', 'DÙNG THỬ'], month: ['29.000đ', '/ tháng', 'LINH HOẠT'], quarter: ['69.000đ', '/ 3 tháng', 'TIẾT KIỆM 20%'], life: ['149.000đ', '/ trọn đời', 'PHỔ BIẾN NHẤT'] },
+      usd: { week: ['$0.5', '/ 7 days', 'TRIAL'], month: ['$2', '/ month', 'FLEXIBLE'], quarter: ['$5', '/ 3 months', 'SAVE 17%'], life: ['$9', '/ lifetime', 'BEST VALUE'] },
     };
     let curPlan = 'life', curCur = 'vnd';
     function updatePrice() {
@@ -1952,7 +1954,7 @@
     }
 
     document.getElementById('open-pro-modal').addEventListener('click', () => {
-      const planMap = { month: 'PRO_30D', quarter: 'PRO_90D', life: 'PRO_LIFETIME' };
+      const planMap = { week: 'PRO_7D', month: 'PRO_30D', quarter: 'PRO_90D', life: 'PRO_LIFETIME' };
       document.getElementById('co-plan').value = planMap[curPlan] || 'PRO_LIFETIME';
       showErr(''); showCheckoutStep('form'); modal.classList.add('open');
     });
@@ -1966,7 +1968,7 @@
       const plan = document.getElementById('co-plan').value;
       const email = document.getElementById('co-email').value.trim();
       if (!PAYMENT_API_BASE) {
-        const priceMap = { PRO_30D: 29000, PRO_90D: 69000, PRO_LIFETIME: 149000 };
+        const priceMap = { PRO_7D: 10000, PRO_30D: 29000, PRO_90D: 69000, PRO_LIFETIME: 149000 };
         const amt = priceMap[plan] || 149000;
         const qrImg = document.getElementById('co-qr-img');
         qrImg.src = './assets/zalopay-qr.jpg'; qrImg.style.display = 'block';

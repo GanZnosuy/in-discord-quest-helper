@@ -46,6 +46,21 @@ try {
     $me = Invoke-RestMethod -Uri "https://discord.com/api/v10/users/@me" -Headers $headers -Method GET -TimeoutSec 15
     Write-Host "[+] Discord Bot xac thuc OK: $($me.username) ($($me.id))" -ForegroundColor Green
 
+    # 1b. Ensure bot is already invited to guild 4 Mua - (1557757431369703444)
+    $guildId = "1557757431369703444"
+    $inviteUrl = "https://discord.com/oauth2/authorize?client_id=$AppId&permissions=274877975552&scope=bot%20applications.commands"
+    $inGuild = $false
+    try {
+        Invoke-RestMethod -Uri "https://discord.com/api/v10/guilds/$guildId" -Headers $headers -Method GET -TimeoutSec 15 | Out-Null
+        $inGuild = $true
+        Write-Host "[+] Bot da o trong server 4 Mua - ($guildId)." -ForegroundColor Green
+    } catch {
+        Write-Host "[!] Bot chua duoc moi vao server 4 Mua -!" -ForegroundColor Yellow
+        Write-Host "    Mo link sau de moi bot: $inviteUrl" -ForegroundColor Cyan
+        try { Start-Process $inviteUrl } catch {}
+        Read-Host "    Sau khi them bot vao server '4 Mua -', nhan ENTER de tiep tuc" | Out-Null
+    }
+
     # 2. Upload both secrets to Cloudflare Worker from %TEMP% stage
     Set-Location $StageDir
     $ErrorActionPreference = "Continue"

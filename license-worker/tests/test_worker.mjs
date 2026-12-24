@@ -1089,3 +1089,77 @@ test('Modmail 2-card DM receipt + Admin DM alerts + rate5 button interaction', a
     globalThis.fetch = origFetch;
   }
 });
+
+test('Open-access Discord bot: any regular user can run /shop, buy PRO_7D (10k/7d), and check mypro', async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('discord.com/api/v10/')) {
+      const body = init.body ? JSON.parse(init.body) : null;
+      if (u.endsWith('/users/@me/channels')) {
+        return new Response(JSON.stringify({ id: `dm-${body.recipient_id}` }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ id: 'msg-ok' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return origFetch(url, init);
+  };
+  try {
+    const { publicKey: dcPub, privateKey: dcPriv } = crypto.generateKeyPairSync('ed25519');
+    const rawPubHex = dcPub.export({ type: 'spki', format: 'der' }).subarray(-32).toString('hex');
+    const env = makeEnv({
+      DISCORD_BOT_TOKEN: 'bot-tok-test',
+      DISCORD_PUBLIC_KEY: rawPubHex,
+      ADMIN_DISCORD_USER_IDS: '111222333444555666',
+      PAYMENT_MODE: 'zalopay_manual',
+    });
+
+    const sendInt = (payload) => {
+      const raw = JSON.stringify(payload);
+      const ts = String(Math.floor(Date.now() / 1000));
+      const sig = crypto.sign(null, Buffer.from(ts + raw), dcPriv).toString('hex');
+      return worker.fetch(new Request('https://worker.test/discord/interactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Signature-Ed25519': sig, 'X-Signature-Timestamp': ts },
+        body: raw,
+      }), env).then((r) => r.json());
+    };
+
+    const regularUser = { id: '555444333222111000', username: 'guest_buyer' };
+
+    // 1. Regular user runs /shop -> gets 4-plan panel starting with 10k 7-day plan
+    const shopRes = await sendInt({ type: 2, user: regularUser, data: { name: 'shop' } });
+    assert.equal(shopRes.type, 4);
+    assert.equal(shopRes.data.components[0].components[0].custom_id, 'buy:PRO_7D');
+    assert.match(shopRes.data.components[0].components[0].label, /10k/);
+
+    // 2. Regular user checks mypro before buying -> FREE
+    const prePro = await sendInt({ type: 3, user: regularUser, data: { custom_id: 'mypro' } });
+    assert.equal(prePro.type, 4);
+    assert.match(prePro.data.content, /FREE/);
+
+    // 3. Regular user clicks buy:PRO_7D -> creates 10,000đ / 7-day order
+    const buyRes = await sendInt({ type: 3, user: regularUser, data: { custom_id: 'buy:PRO_7D' } });
+    assert.equal(buyRes.type, 4);
+    const codeMatch = buyRes.data.content.match(/IDQH[0-9]{6}/);
+    assert.ok(codeMatch, 'Must return order code IDQHxxxxxx');
+    const code = codeMatch[0];
+    const store = (await import('../src/lib/db.js')).createStore(env);
+    const order = await store.getOrder(code);
+    assert.equal(order.plan, 'PRO_7D');
+    assert.equal(order.amount, 10000);
+    assert.equal(order.days, 7);
+
+    // 4. Approve order -> mypro now shows PRO_7D active
+    const appRes = await worker.fetch(req('/admin/approve', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer admin-secret-999' },
+      body: { orderCode: code },
+    }), env);
+    assert.equal(appRes.status, 200);
+    const postPro = await sendInt({ type: 3, user: regularUser, data: { custom_id: 'mypro' } });
+    assert.match(postPro.data.content, /ĐANG HOẠT ĐỘNG/);
+    assert.match(postPro.data.content, /PRO_7D/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

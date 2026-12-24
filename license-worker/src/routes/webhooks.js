@@ -4,6 +4,7 @@
  *   POST /webhook/phone-notify   Android SmsForwarder ZaloPay/bank notification auto-confirm
  *   POST /discord/interactions   Discord bot Approve / Reject button clicks (Ed25519 verified)
  */
+import { ensureOwnerEntitlement } from '../lib/auth-middleware.js';
 import { sha256Hex, timingSafeEqualStr, verifyDiscordSignature } from '../lib/crypto.js';
 import {
   buildOrderQrInfo,
@@ -63,6 +64,52 @@ function buildOrderCheckoutPayload(env, order, qrInfo) {
   };
 }
 
+function buildShopPanelPayload(env) {
+  const siteUrl = getPublicSiteUrl(env);
+  return {
+    embeds: [
+      {
+        title: '🛒 CỬA HÀNG PRO — IN-DISCORD QUEST HELPER',
+        color: 0x5865f2,
+        description: [
+          'Bấm **nút gói Pro bên dưới** — bot sẽ **nhắn riêng (DM)** ngay mã đơn `IDQHxxxxxx`, mã QR ZaloPay và hướng dẫn chi tiết.',
+          '',
+          '💎 **Bảng giá chính thức**',
+          '• **⚡ Pro 7 ngày** — **10.000đ** *(Dùng thử)*',
+          '• **💎 Pro 30 ngày** — **29.000đ**',
+          '• **🔥 Pro 90 ngày** — **69.000đ**',
+          '• **👑 Pro Trọn đời** — **149.000đ**',
+          '',
+          '✅ **Quyền lợi Pro**',
+          '• Không giới hạn quest/ngày & tắt 100% quảng cáo (có video Spotify)',
+          '• Tự động Mốc Activity (700 Orbs) & lá chắn chống "Bạn bận rộn quá!"',
+          '• Tự động gắn vào **tài khoản Discord** (1 PC + 1 Mobile, không cần nhập HWID)',
+        ].join('\n'),
+        footer: { text: 'Ai cũng dùng được · Gõ /shop hoặc /mua bất cứ lúc nào (kể cả trong DM)' },
+      },
+    ],
+    components: [
+      {
+        type: 1,
+        components: [
+          { type: 2, style: 2, label: '7 ngày — 10k', emoji: { name: '⚡' }, custom_id: 'buy:PRO_7D' },
+          { type: 2, style: 1, label: '30 ngày — 29k', emoji: { name: '💎' }, custom_id: 'buy:PRO_30D' },
+          { type: 2, style: 1, label: '90 ngày — 69k', emoji: { name: '🔥' }, custom_id: 'buy:PRO_90D' },
+          { type: 2, style: 3, label: 'Trọn đời — 149k', emoji: { name: '👑' }, custom_id: 'buy:PRO_LIFETIME' },
+        ],
+      },
+      {
+        type: 1,
+        components: [
+          { type: 2, style: 2, label: 'Đơn của tôi', emoji: { name: '📦' }, custom_id: 'myorders' },
+          { type: 2, style: 2, label: 'Trạng thái Pro', emoji: { name: '👑' }, custom_id: 'mypro' },
+          { type: 2, style: 5, label: 'Web tải app', url: siteUrl },
+        ],
+      },
+    ],
+  };
+}
+
 async function createAndDeliverDiscordOrder(env, store, callerId, callerName, planKey, sourceLabel, ctx, cors) {
   const allowed = await checkRateLimit(env, `discord:${callerId}`, 'discord_buy', 5);
   if (!allowed) {
@@ -70,7 +117,7 @@ async function createAndDeliverDiscordOrder(env, store, callerId, callerName, pl
   }
   const plan = PLANS[planKey];
   if (!plan) {
-    return jsonResponse({ type: 4, data: { content: '⚠️ Gói không hợp lệ. Chọn PRO_30D, PRO_90D hoặc PRO_LIFETIME.', flags: 64 } }, 200, cors);
+    return jsonResponse({ type: 4, data: { content: '⚠️ Gói không hợp lệ. Chọn PRO_7D, PRO_30D, PRO_90D hoặc PRO_LIFETIME.', flags: 64 } }, 200, cors);
   }
 
   const { account } = await store.createOrUpdateAccountForIdentity({
@@ -301,10 +348,14 @@ export async function handleWebhookRoutes(request, env, store, pathname, _url, i
         return jsonResponse({ type: 4, data: { content: '⚠️ Không xác định được tài khoản Discord.', flags: 64 } }, 200, cors);
       }
 
+      if (cmd === 'shop') {
+        return jsonResponse({ type: 4, data: { flags: 64, ...buildShopPanelPayload(env) } }, 200, cors);
+      }
+
       if (cmd === 'mua') {
         const opts = Array.isArray(interaction.data.options) ? interaction.data.options : [];
         const goiOpt = opts.find((o) => o && o.name === 'goi');
-        const planKey = String((goiOpt && goiOpt.value) || 'PRO_30D').trim().toUpperCase();
+        const planKey = String((goiOpt && goiOpt.value) || 'PRO_7D').trim().toUpperCase();
         return createAndDeliverDiscordOrder(env, store, callerId, callerName, planKey, 'Discord /mua', ctx, cors);
       }
 
@@ -364,12 +415,69 @@ export async function handleWebhookRoutes(request, env, store, pathname, _url, i
 
     // MESSAGE_COMPONENT (button click)
     if (interaction.type === 3 && interaction.data && typeof interaction.data.custom_id === 'string') {
-      const buyMatch = interaction.data.custom_id.match(/^buy:(PRO_30D|PRO_90D|PRO_LIFETIME)$/);
+      const buyMatch = interaction.data.custom_id.match(/^buy:(PRO_7D|PRO_30D|PRO_90D|PRO_LIFETIME)$/);
       if (buyMatch) {
         if (!callerId) {
           return jsonResponse({ type: 4, data: { content: '⚠️ Không xác định được tài khoản Discord.', flags: 64 } }, 200, cors);
         }
         return createAndDeliverDiscordOrder(env, store, callerId, callerName, buyMatch[1], 'Nút mua #mua-pro', ctx, cors);
+      }
+
+      if (interaction.data.custom_id === 'mypro') {
+        if (!callerId) {
+          return jsonResponse({ type: 4, data: { content: '⚠️ Không xác định được tài khoản Discord.', flags: 64 } }, 200, cors);
+        }
+        const ident = await store.findIdentity('discord', callerId);
+        if (!ident || !ident.accountId) {
+          return jsonResponse(
+            {
+              type: 4,
+              data: {
+                flags: 64,
+                content: 'ℹ️ Tài khoản Discord của bạn hiện đang ở gói **FREE** (5 nhiệm vụ/ngày).\nBấm **⚡ 7 ngày — 10k** hoặc gõ `/shop` để nâng cấp Pro ngay!',
+              },
+            },
+            200,
+            cors
+          );
+        }
+        const ent = await ensureOwnerEntitlement(env, store, ident.accountId);
+        const devices = typeof store.listDevices === 'function' ? await store.listDevices(ident.accountId) : [];
+        const orders = await store.listOrdersByOwner(ident.accountId);
+        const latestPaid = (orders || []).find((o) => o && o.status === 'PAID');
+        if (!ent.active) {
+          return jsonResponse(
+            {
+              type: 4,
+              data: {
+                flags: 64,
+                content: `ℹ️ Tài khoản Discord của bạn hiện đang ở gói **FREE** (5 nhiệm vụ/ngày).\n• Thiết bị đã gắn: **${devices.length}**\nGõ \`/shop\` hoặc bấm nút **7 ngày — 10k** để nâng cấp Pro!`,
+              },
+            },
+            200,
+            cors
+          );
+        }
+        const expTxt = ent.exp === 0 ? 'Trọn đời ∞' : `Hạn ${new Date(ent.exp * 1000).toISOString().slice(0, 10)}`;
+        const keyNote = latestPaid && latestPaid.licenseKey
+          ? `\n• Mã dự phòng gần nhất: \`${latestPaid.code}\``
+          : '';
+        return jsonResponse(
+          {
+            type: 4,
+            data: {
+              flags: 64,
+              content: [
+                `👑 **Trạng thái Pro của bạn: ĐANG HOẠT ĐỘNG**`,
+                `• Gói: **${ent.plan}** (${expTxt})`,
+                `• Thiết bị đã gắn: **${devices.length}** (tối đa 1 PC + 1 Mobile)${keyNote}`,
+                `• Mở app **Discord Quest Helper** → **Đăng nhập bằng Discord** để đồng bộ ngay!`,
+              ].join('\n'),
+            },
+          },
+          200,
+          cors
+        );
       }
 
       if (interaction.data.custom_id === 'myorders') {

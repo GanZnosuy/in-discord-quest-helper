@@ -769,13 +769,20 @@
     const supported = !ineligible && AUTO_SUPPORTED_TASKS.includes(taskKey) && (taskKey !== 'ACHIEVEMENT_IN_ACTIVITY' || (state.achievementBypass && isProActive()));
     const queueInfo = getQueuePositionInfo(idStr);
 
+    const isConsoleOnly = taskKey === 'PLAY_ON_XBOX' || taskKey === 'PLAY_ON_PLAYSTATION';
     return {
       id: idStr, raw: q, questName, gameTitle, appId: String(appId), taskKey, supported, ineligible,
       target, progress: Math.min(target, Math.max(0, progress)),
       enrolled: Boolean(enrolledAt), enrolledAt, completed: Boolean(completedAt), claimed: Boolean(claimedAt),
       expired, expiresAt, rewardLabel, orbQty,
       running: Boolean(activeRun), queued: Boolean(queueInfo), queueIndex: queueInfo ? queueInfo.index : 0,
-      skipReason: state.skippedQuests.get(idStr) || (ineligible ? 'Discord báo Không khả dụng' : ''),
+      skipReason:
+        state.skippedQuests.get(idStr) ||
+        (ineligible
+          ? 'Discord báo Không khả dụng'
+          : isConsoleOnly
+            ? 'Quest độc quyền Console — Discord kiểm tra trực tiếp từ máy chủ Xbox/PSN, không giả lập từ PC được'
+            : ''),
     };
   }
 
@@ -1757,7 +1764,7 @@
     const pct = Math.min(100, Math.round((q.progress / q.target) * 100));
     return q.taskKey === 'ACHIEVEMENT_IN_ACTIVITY' || q.taskKey === 'ACHIEVEMENT_IN_GAME' ? `${Math.floor(q.progress)} / ${q.target} mốc (${pct}%)` : `${fmtSec(q.progress)} / ${fmtSec(q.target)} (${pct}%)`;
   };
-  const TASK_LABELS = { WATCH_VIDEO: '📺 Video', WATCH_VIDEO_ON_MOBILE: '📺 Video', PLAY_ON_DESKTOP: '🎮 Chơi Game', STREAM_ON_DESKTOP: '📡 Stream', PLAY_ACTIVITY: '☁️ Cloud Activity', ACHIEVEMENT_IN_ACTIVITY: '🕹️ Mốc Activity', ACHIEVEMENT_IN_GAME: '🕹️ Mốc Activity' };
+  const TASK_LABELS = { WATCH_VIDEO: '📺 Video', WATCH_VIDEO_ON_MOBILE: '📺 Video', PLAY_ON_DESKTOP: '🎮 Chơi Game', STREAM_ON_DESKTOP: '📡 Stream', PLAY_ACTIVITY: '☁️ Cloud Activity', ACHIEVEMENT_IN_ACTIVITY: '🕹️ Mốc Activity', ACHIEVEMENT_IN_GAME: '🕹️ Mốc Activity', PLAY_ON_XBOX: '🎮 Chỉ Xbox (Server)', PLAY_ON_PLAYSTATION: '🎮 Chỉ PS5 (Server)' };
   const taskBadgeLabel = (k) => TASK_LABELS[k] || k;
 
   function ensureStyles() {
