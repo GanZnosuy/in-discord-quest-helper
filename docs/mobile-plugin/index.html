@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Discord Quest Helper — Hướng dẫn cài đặt Mobile chi tiết</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: radial-gradient(circle at 15% 0%, rgba(88,101,242,.22), #0d0e14 55%); color: #f2f3f5; display: flex; justify-content: center; padding: 28px 14px 56px; }
+    .card { max-width: 720px; width: 100%; background: #171923; border: 1px solid #2a2d3d; border-radius: 18px; padding: 26px 24px; box-shadow: 0 24px 60px rgba(0,0,0,.45); }
+    h1 { margin: 0 0 8px; font-size: 24px; }
+    h2 { margin: 22px 0 8px; font-size: 16.5px; color: #e9d5ff; border-bottom: 1px solid #262938; padding-bottom: 6px; }
+    h3 { margin: 14px 0 6px; font-size: 14.5px; color: #7dd3fc; }
+    p, li { color: #a9b1c2; line-height: 1.6; font-size: 14px; }
+    ol, ul { margin: 6px 0 12px; padding-left: 20px; }
+    code { display: block; background: #0e0f14; border: 1px solid #2e3246; border-radius: 10px; padding: 12px; color: #a5b4fc; word-break: break-all; margin: 10px 0; font-size: 13px; }
+    .inline { display: inline; padding: 2px 6px; margin: 0; border-radius: 6px; font-size: 12.5px; }
+    .btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+    button, a.btn { display: inline-block; background: #5865f2; color: #fff; text-decoration: none; border: 0; border-radius: 10px; padding: 10px 16px; font-weight: 700; font-size: 13.5px; cursor: pointer; }
+    a.btn.ghost { background: #262938; border: 1px solid #32364a; }
+    .box { background: rgba(88,101,242,.1); border: 1px solid rgba(129,140,248,.35); border-radius: 12px; padding: 12px 14px; margin: 12px 0; font-size: 13.5px; color: #dbeafe; line-height: 1.55; }
+    .warn { background: rgba(245,158,11,.1); border: 1px solid rgba(245,158,11,.38); color: #fde68a; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
+    .mini { background: #10121a; border: 1px solid #262938; border-radius: 12px; padding: 12px; }
+    .mini b { display: block; color: #fff; margin-bottom: 4px; font-size: 13.5px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 9px; border-bottom: 1px solid #262938; color: #a9b1c2; vertical-align: top; }
+    th { color: #f2f3f5; background: rgba(255,255,255,.03); }
+    .pro { color: #facc15; font-weight: 700; }
+    .ok { color: #4ade80; font-weight: 700; }
+    small { color: #6d7485; display: block; margin-top: 18px; word-break: break-all; }
+    @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>📱 Discord Quest Helper — Hướng dẫn Mobile chi tiết</h1>
+    <p>Plugin dành cho <b>Revenge / Bunny / Kettu / Vendetta</b> (Android &amp; iOS). Toàn bộ thao tác chạy cục bộ trên phiên Discord của bạn — <b>không gửi token ra ngoài</b>.</p>
+
+    <h2>Bước 1: Chuẩn bị app Discord mod (chọn đúng hệ điều hành)</h2>
+    <div class="grid">
+      <div class="mini">
+        <b>🤖 Android (Dễ nhất — khuyên dùng)</b>
+        <p style="margin:0;font-size:13px">Cài <b>Revenge Manager</b> (hoặc Bunny / Kettu) → bấm <i>Install / Patch</i> để tạo app Discord mod song song hoặc thay bản gốc → đăng nhập Discord bình thường.</p>
+      </div>
+      <div class="mini">
+        <b>🍎 iOS (iPhone / iPad)</b>
+        <p style="margin:0;font-size:13px">Sideload bản IPA <b>Revenge / Bunny</b> qua <b>AltStore / SideStore / TrollStore</b> → mở app → đăng nhập Discord. Không cần Jailbreak.<br/><a href="../ios-stay/" style="color:#7dd3fc;font-weight:700">Khuyên dùng: Bản iOS Stay (Safari, không cần sideload, không hết hạn 7 ngày) →</a></p>
+      </div>
+    </div>
+
+    <h2>Bước 2: Cài plugin Discord Quest Helper</h2>
+    <ol>
+      <li>Sao chép chính xác đường link plugin bên dưới (<b>giữ nguyên dấu <code class="inline">/</code> ở cuối</b>):</li>
+    </ol>
+    <code id="url">https://ganznosuy.github.io/in-discord-quest-helper/mobile-plugin/</code>
+    <div class="btns">
+      <button onclick="navigator.clipboard.writeText(document.getElementById('url').textContent.trim()).then(()=>this.textContent='Đã sao chép link ✓')">📋 Sao chép link plugin</button>
+      <a class="btn ghost" href="../">← Trang chính (PC + Mobile)</a>
+      <a class="btn ghost" href="../#pro">👑 Mua Pro (từ 10k)</a>
+      <a class="btn ghost" href="https://discord.gg/GrwPPuxZF" target="_blank" rel="noopener noreferrer">💬 Discord Hỗ Trợ</a>
+    </div>
+    <ol start="2">
+      <li>Mở app Discord mod → bấm biểu tượng <b>Hồ sơ (You)</b> góc dưới phải → bấm biểu tượng <b>Cài đặt (⚙️)</b>.</li>
+      <li>Kéo xuống mục của client mod (<b>Revenge / Bunny / Kettu</b>) → chọn <b>Plugins</b>.</li>
+      <li>Bấm nút dấu <b>(+)</b> góc trên phải → dán URL vừa copy → bấm <b>Install</b>.</li>
+      <li>Chờ 2–3 giây tải xong → <b>gạt công tắc BẬT</b> plugin <b>Discord Quest Helper</b>.</li>
+      <li>Nếu không thấy tác dụng ngay, <b>vuốt tắt hẳn app Discord</b> rồi mở lại 1 lần.</li>
+    </ol>
+
+    <h2>Bước 3: Mở giao diện &amp; chạy nhiệm vụ</h2>
+    <ul>
+      <li><b>Cách 1 (Giao diện nút bấm):</b> Vào lại <b>Cài đặt → Plugins → Discord Quest Helper → biểu tượng ⚙️</b> để xem danh sách Quest, Orbs, tiến độ từng nhiệm vụ và nút <b>Chạy tất cả / Dừng</b>.</li>
+      <li><b>Cách 2 (Lệnh chat nhanh):</b> Gõ trực tiếp trong bất kỳ khung chat nào (nên gõ ở kênh kín/DM):</li>
+    </ul>
+    <table>
+      <tr><th>Lệnh</th><th>Tác dụng</th></tr>
+      <tr><td><code class="inline">/quests status</code></td><td>Xem số quest cần làm, chờ nhận thưởng, đang chạy &amp; Orbs</td></tr>
+      <tr><td><code class="inline">/quests run</code></td><td>Tự động nhận &amp; chạy toàn bộ quest được hỗ trợ</td></tr>
+      <tr><td><code class="inline">/quests stop</code></td><td>Dừng toàn bộ tác vụ đang chạy</td></tr>
+    </table>
+
+    <h2>Bước 4: Đồng bộ gói Pro (1 PC + 1 Điện thoại)</h2>
+    <div class="box">
+      <b>Không cần nhập HWID!</b> Tài khoản đã mua Pro trên Web hoặc Bot Discord dùng chung được cho <b>1 máy tính + 1 điện thoại</b>.<br/>
+      Vào <b>Cài đặt plugin → Tài khoản / Kích hoạt Pro</b> → dán mã quà tặng hoặc đăng nhập bằng cùng tài khoản Google / Discord đã mua Pro.
+    </div>
+
+    <h2>Bước 5: Phân biệt Free &amp; Pro trên Mobile</h2>
+    <table>
+      <tr><th>Loại nhiệm vụ / Tính năng</th><th>Bản Free</th><th>Bản Pro</th></tr>
+      <tr><td><code class="inline">WATCH_VIDEO</code> / <code class="inline">WATCH_VIDEO_ON_MOBILE</code></td><td><span class="ok">✓ Hỗ trợ</span> (5/ngày)</td><td><span class="ok">✓ Không giới hạn</span></td></tr>
+      <tr><td><code class="inline">PLAY_ACTIVITY</code> (Hoạt động)</td><td><span class="pro">🔒 Chỉ Pro</span></td><td><span class="ok">✓ Tự động toàn bộ</span></td></tr>
+      <tr><td><code class="inline">PLAY_ON_DESKTOP</code> / <code class="inline">STREAM_ON_DESKTOP</code></td><td>Thử fallback (nếu chặn cần PC)</td><td>Thử fallback (nếu chặn cần PC)</td></tr>
+      <tr><td>Giới hạn lượt / ngày</td><td>5 nhiệm vụ / ngày</td><td><span class="ok">Không giới hạn (∞)</span></td></tr>
+      <tr><td>Chống &quot;Bạn bận rộn quá!&quot;</td><td>Không</td><td><span class="ok">✓ Tự giãn nhịp an toàn</span></td></tr>
+    </table>
+
+    <h2>Bước 6: Xử lý lỗi thường gặp</h2>
+    <div class="box warn">
+      <ul style="margin:0;padding-left:18px;color:#fde68a">
+        <li><b>Dán link báo lỗi không tải được:</b> kiểm tra lại xem có thiếu dấu <code class="inline">/</code> cuối cùng hoặc dư khoảng trắng không.</li>
+        <li><b>App bị văng / không hiện plugin:</b> cập nhật Revenge/Bunny lên bản mới nhất, bật lại plugin và khởi động lại app.</li>
+        <li><b>Quest báo &quot;Cần PC&quot; hoặc không tăng tiến độ:</b> một số quest Game/Stream bắt buộc client Windows; hãy chạy bằng <b>IDQsetup.exe</b> hoặc <b>Serein-IDQH.exe</b> trên máy tính.</li>
+        <li><b>Đạt giới hạn 5 quest/ngày:</b> chờ qua 00:00 (giờ VN) tự reset, hoặc nâng cấp Pro (chỉ từ 10.000đ/7 ngày) — có mã mời bạn bè <b>REF-XXXXXX</b> còn được giảm thêm 1k–5k!</li>
+        <li><b>Không tự xóa bộ nhớ plugin:</b> chỉnh sửa dữ liệu local để vượt quyền Pro sẽ bị khóa thiết bị tự động.</li>
+      </ul>
+    </div>
+
+    <small>Phiên bản Mobile Plugin · SHA-256: a74bffdcbc966e35fdb98dc8d0d92daa0af1db0d819daf1c98b9c384a2d16983</small>
+  </div>
+</body>
+</html>

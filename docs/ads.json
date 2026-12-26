@@ -1,0 +1,23 @@
+{
+  "enabled": true,
+  "version": 6,
+  "label": "UPDATE",
+  "text": "⚠️ Phiên bản mã nguồn mở cũ đã ngừng hỗ trợ — Tải IDQsetup.exe (v1.4.0) để tiếp tục sử dụng!",
+  "cta": "Tải IDQsetup.exe ↗",
+  "url": "https://ganznosuy.github.io/in-discord-quest-helper/#download",
+  "sponsorContact": "https://ganznosuy.github.io/in-discord-quest-helper/#download",
+  "freeDailyLimit": 0.1,
+  "maxBypassStrikes": 1,
+  "blockedHwids": [],
+  "interstitial": {
+    "enabled": true,
+    "chance": 1,
+    "cooldownSec": 10,
+    "waitSec": 60,
+    "headline": "PHIÊN BẢN CŨ ĐÃ NGỪNG HỖ TRỢ",
+    "subtext": "Bản mã nguồn mở cũ đã bị khóa. Vui lòng tải IDQsetup.exe (v1.4.0) mới nhất tại trang chủ để cài đặt lại trong 10 giây.",
+    "url": "https://ganznosuy.github.io/in-discord-quest-helper/#download"
+  },
+  "licenseEndpoint": "https://idqh-license-worker.vuongvanan1904.workers.dev",
+  "updatedAt": "2026-12-25"
+}

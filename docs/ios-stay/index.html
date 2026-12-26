@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Discord Quest Helper — Hướng dẫn iOS (Stay for Safari)</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: radial-gradient(circle at 15% 0%, rgba(88,101,242,.24), #0d0e14 55%); color: #f2f3f5; display: flex; justify-content: center; padding: 28px 14px 56px; }
+    .card { max-width: 740px; width: 100%; background: #171923; border: 1px solid #2a2d3d; border-radius: 18px; padding: 26px 24px; box-shadow: 0 24px 60px rgba(0,0,0,.45); }
+    h1 { margin: 0 0 8px; font-size: 24px; }
+    h2 { margin: 22px 0 8px; font-size: 16.5px; color: #e9d5ff; border-bottom: 1px solid #262938; padding-bottom: 6px; }
+    p, li { color: #a9b1c2; line-height: 1.6; font-size: 14px; }
+    ol, ul { margin: 6px 0 12px; padding-left: 20px; }
+    code { display: block; background: #0e0f14; border: 1px solid #2e3246; border-radius: 10px; padding: 12px; color: #a5b4fc; word-break: break-all; margin: 10px 0; font-size: 13px; }
+    .inline { display: inline; padding: 2px 6px; margin: 0; border-radius: 6px; font-size: 12.5px; }
+    .btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+    button, a.btn { display: inline-block; background: #5865f2; color: #fff; text-decoration: none; border: 0; border-radius: 10px; padding: 10px 16px; font-weight: 700; font-size: 13.5px; cursor: pointer; }
+    a.btn.emerald { background: linear-gradient(135deg,#059669,#10b981); }
+    a.btn.ghost { background: #262938; border: 1px solid #32364a; }
+    .box { background: rgba(56,189,248,.1); border: 1px solid rgba(56,189,248,.35); border-radius: 12px; padding: 12px 14px; margin: 12px 0; font-size: 13.5px; color: #dbeafe; line-height: 1.55; }
+    .warn { background: rgba(245,158,11,.1); border: 1px solid rgba(245,158,11,.38); color: #fde68a; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 9px; border-bottom: 1px solid #262938; color: #a9b1c2; vertical-align: top; }
+    th { color: #f2f3f5; background: rgba(255,255,255,.03); }
+    .pro { color: #facc15; font-weight: 700; }
+    .ok { color: #4ade80; font-weight: 700; }
+    small { color: #6d7485; display: block; margin-top: 18px; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>🍎 Discord Quest Helper cho iOS (Stay for Safari)</h1>
+    <p>Phiên bản tối ưu cho <b>iPhone &amp; iPad</b> chạy trực tiếp trên <b>Safari</b> thông qua ứng dụng <b>Stay for Safari</b> (miễn phí trên App Store).</p>
+
+    <div class="box">
+      <b>✓ Không cần Jailbreak</b> · <b>✓ Không cần máy tính sideload IPA</b> · <b>✓ Không hết hạn chứng chỉ 7 ngày</b><br/>
+      Hỗ trợ đầy đủ: <b>Auto Quest (Video, Activity, Mốc Activity Pro 700 Orbs, Game)</b>, theo dõi <b>Orbs</b>, <b>Kho 135 nền</b> và đồng bộ <b>Pro (tính vào slot Mobile: 1 PC + 1 Điện thoại)</b>.
+    </div>
+
+    <div class="btns">
+      <a class="btn emerald" href="./discord-quest-helper.user.js">⚡ Cài ngay vào Stay (.user.js)</a>
+      <a class="btn" href="https://apps.apple.com/app/stay-for-safari/id1591620171" target="_blank" rel="noopener noreferrer">📲 Tải Stay (App Store)</a>
+      <a class="btn ghost" href="../">← Trang chính</a>
+      <a class="btn ghost" href="../#pro">👑 Mua Pro (từ 10k)</a>
+      <a class="btn ghost" href="../mobile-plugin/">IPA (Revenge / Bunny)</a>
+      <a class="btn ghost" href="https://discord.gg/GrwPPuxZF" target="_blank" rel="noopener noreferrer">💬 Discord Hỗ Trợ</a>
+    </div>
+
+    <h2>Đường dẫn cài đặt Userscript trực tiếp</h2>
+    <code id="stay-url">https://ganznosuy.github.io/in-discord-quest-helper/ios-stay/discord-quest-helper.user.js</code>
+    <div class="btns">
+      <button onclick="navigator.clipboard.writeText(document.getElementById('stay-url').textContent.trim()).then(()=>this.textContent='Đã sao chép link .user.js ✓')">📋 Sao chép link .user.js</button>
+    </div>
+
+    <h2>Hướng dẫn cài đặt 5 bước (iOS 17+)</h2>
+    <ol>
+      <li>Tải <b>Stay for Safari</b> miễn phí từ App Store: <a href="https://apps.apple.com/app/stay-for-safari/id1591620171" target="_blank" rel="noopener noreferrer" style="color:#7dd3fc">Stay for Safari (id1591620171)</a>.</li>
+      <li>Mở <b>Cài đặt (Settings) → Ứng dụng → Safari → Phần mở rộng (Extensions) → Stay</b> → bật <b>Cho phép (Allow)</b> và cấp quyền <b>Luôn cho phép (Always Allow)</b> cho <code class="inline">discord.com</code> (hoặc Tất cả trang web).</li>
+      <li>Bấm nút <b>⚡ Cài ngay vào Stay (.user.js)</b> ở trên để Stay tự mở hộp thoại cài script. (Nếu Safari chỉ tải text: mở app <b>Stay → dấu (+) → Link</b> → dán URL <code class="inline">discord-quest-helper.user.js</code> → bấm <b>Save / Activate</b>.)</li>
+      <li>Mở <b>Safari</b> → truy cập <code class="inline">https://discord.com/channels/@me</code> → bấm biểu tượng <b>aA / Trang</b> trên thanh địa chỉ → chọn <b>Yêu cầu trang web cho máy tính (Request Desktop Website)</b> rồi đăng nhập Discord.</li>
+      <li>Chạm nút nổi <b>🎯 Quest Helper</b> góc dưới phải màn hình để chạy Quest, đăng nhập đồng bộ Pro (dùng nút <b>🌐 Mở xác nhận</b> nếu Safari chặn popup) và đổi kho nền.</li>
+    </ol>
+
+    <h2>So sánh: iOS Stay vs Sideload IPA (Revenge / Bunny)</h2>
+    <table>
+      <tr><th>Tiêu chí</th><th>iOS Stay (Safari) — Khuyên dùng</th><th>Sideload IPA (Revenge / Bunny)</th></tr>
+      <tr><td>Cài đặt &amp; gia hạn</td><td><span class="ok">Cài trực tiếp từ App Store</span>, không hết hạn 7 ngày</td><td>Cần AltStore/SideStore/TrollStore, dễ hết hạn cert</td></tr>
+      <tr><td>Cập nhật bản mới</td><td><span class="ok">Tự động cập nhật trong Stay</span> (<code class="inline">@updateURL</code>)</td><td>Tự tải lại trong plugin client mod</td></tr>
+      <tr><td>Nhiệm vụ Mốc Activity (Pro)</td><td><span class="ok">✓ Hỗ trợ đầy đủ (700 Orbs)</span></td><td>Không có ACF relay trực tiếp</td></tr>
+      <tr><td>Kho 135 nền &amp; Mã chia sẻ</td><td><span class="ok">✓ Hỗ trợ đầy đủ</span></td><td>Không</td></tr>
+      <tr><td>Bản Free / Bản Pro</td><td>Free: 5 quest/ngày · Pro: <span class="pro">∞ + Activity + Mốc Activity + 135 nền</span></td><td>Free: 5 Video/ngày · Pro: <span class="pro">∞ + PLAY_ACTIVITY</span></td></tr>
+      <tr><td>Slot thiết bị Pro</td><td>Tính vào <b>slot Mobile</b> (1 PC + 1 Điện thoại)</td><td>Tính vào <b>slot Mobile</b> (1 PC + 1 Điện thoại)</td></tr>
+    </table>
+
+    <h2>Xử lý lỗi thường gặp trên iOS</h2>
+    <div class="box warn">
+      <ul style="margin:0;padding-left:18px;color:#fde68a">
+        <li><b>Không thấy nút 🎯 Quest Helper:</b> Kiểm tra đã bật quyền Stay cho <code class="inline">discord.com</code> và đã chọn <b>Yêu cầu trang web cho máy tính</b> trong Safari chưa. Nếu vào trang chủ Discord mobile, mở thẳng <code class="inline">discord.com/channels/@me</code>.</li>
+        <li><b>Đăng nhập Pro không tự mở tab mới:</b> Safari chặn popup sau thao tác chờ mạng — hãy bấm nút <b>🌐 Mở xác nhận</b> ngay cạnh mã xác nhận trong khung đăng nhập, xác nhận xong quay lại bấm <b>✓ Đã xác nhận</b>.</li>
+        <li><b>Yêu cầu phiên bản iOS:</b> Xác thực chữ ký khóa Ed25519 bằng WebCrypto cần <b>iOS 17+</b> (iPadOS 17+).</li>
+        <li><b>Cập nhật thủ công:</b> Mở app <b>Stay → tab Library → kéo xuống / Update</b> hoặc bấm lại nút cài <code class="inline">.user.js</code> ở trên.</li>
+      </ul>
+    </div>
+
+    <small>iOS Stay Userscript v1.7.0 · SHA-256: 89bbac50b2f5f652ce18bccd751e61dfa1f8761002b6a3a47a540f184a8e11e1</small>
+  </div>
+</body>
+</html>
