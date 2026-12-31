@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Nâng cấp Pro — In-Discord Quest Helper</title>
+  <meta name="robots" content="noindex" />
+  <!--
+    GOOGLE ADSENSE SETUP (sau khi domain/site được Google AdSense duyệt):
+    1. Bỏ comment thẻ script bên dưới và thay ca-pub-XXXXXXXXXXXXXXXX bằng Publisher ID của bạn.
+    2. Bỏ comment thẻ <ins class="adsbygoogle"> ở khối .ad-slot và thay data-ad-slot.
+  -->
+  <!-- <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-XXXXXXXXXXXXXXXX" crossorigin="anonymous"></script> -->
+  <style>
+    :root { --bg:#090a0f; --card:#141724; --line:rgba(255,255,255,.12); --text:#f5f6fb; --sub:#a6b0c8; --blurple:#5865f2; --violet:#a78bfa; --green:#10b981; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px; font-family: system-ui, -apple-system, sans-serif; background: radial-gradient(840px 460px at 50% 0%, rgba(167,139,250,.28), rgba(88,101,242,.18) 38%, transparent 72%), var(--bg); color: var(--text); }
+    .card { max-width: 620px; width: 100%; background: linear-gradient(180deg, rgba(88,101,242,.16), var(--card) 48%); border: 1.5px solid rgba(167,139,250,.55); border-radius: 24px; padding: 30px; text-align: center; box-shadow: 0 30px 90px rgba(0,0,0,.65); }
+    .badge { display: inline-block; padding: 5px 14px; border-radius: 999px; font-size: 12px; font-weight: 800; letter-spacing: .06em; background: linear-gradient(135deg, var(--violet), var(--blurple)); color: #fff; margin-bottom: 14px; }
+    h1 { margin: 0 0 10px; font-size: clamp(24px, 4vw, 32px); letter-spacing: -0.02em; }
+    p { margin: 0 0 18px; color: var(--sub); font-size: 15px; line-height: 1.55; }
+    .perks { text-align: left; background: rgba(0,0,0,.28); border: 1px solid var(--line); border-radius: 16px; padding: 14px 18px; margin-bottom: 20px; display: grid; gap: 9px; font-size: 14.5px; color: #e2e8f0; }
+    .perks b { color: #34d399; }
+    .count-num { font-size: 52px; font-weight: 900; line-height: 1; background: linear-gradient(90deg, #c7d2fe, #a78bfa, #34d399); -webkit-background-clip: text; background-clip: text; color: transparent; margin-bottom: 8px; }
+    .bar { height: 10px; border-radius: 999px; background: rgba(255,255,255,.1); overflow: hidden; margin-bottom: 12px; }
+    .bar > i { display: block; height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, var(--blurple), var(--violet), var(--green)); transition: width .9s linear; }
+    .timer { font-size: 13.5px; color: #fde68a; font-weight: 700; margin-bottom: 20px; }
+    .btns { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+    a.btn, button.btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 13px 22px; border-radius: 12px; border: 0; text-decoration: none;
+      font-weight: 800; font-size: 15px; cursor: pointer;
+    }
+    .btn-pro { background: linear-gradient(135deg, var(--blurple), var(--violet)); color: #fff; box-shadow: 0 12px 32px rgba(88,101,242,.42); flex: 1 1 260px; }
+    .btn-ghost { background: rgba(255,255,255,.08); color: var(--text); border: 1px solid var(--line); }
+    .btn-ghost:disabled { opacity: .45; cursor: not-allowed; }
+    .ad-slot { margin-top: 18px; min-height: 60px; border-radius: 12px; border: 1px dashed rgba(255,255,255,.15); padding: 10px; color: #64748b; font-size: 11.5px; display: grid; place-items: center; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">👑 PHIÊN BẢN PRO</div>
+    <h1>Nâng cấp Pro để không phải đợi!</h1>
+    <p>Bản Free đang tạm nghỉ quảng cáo <b>15 giây</b>. Nâng cấp Pro một lần để mở khóa toàn bộ sức mạnh cày Orbs:</p>
+
+    <div class="perks">
+      <div><b>✓</b> Không giới hạn nhiệm vụ / ngày (bản Free: 5/ngày)</div>
+      <div><b>✓</b> Tự động hoàn thành <b>Mốc Activity</b> (700 Orbs/quest)</div>
+      <div><b>✓</b> <b>0 quảng cáo · 0 chờ đợi 15 giây</b></div>
+      <div><b>✓</b> Webhook Telegram / Discord &amp; hỗ trợ ưu tiên</div>
+    </div>
+
+    <video src="./assets/pro-ad-spotify.mp4" autoplay playsinline controls style="width:100%;border-radius:14px;border:1px solid rgba(29,185,84,.45);margin-bottom:18px;background:#0b0d17"></video>
+
+    <div class="count-num" id="num">15</div>
+    <div class="bar"><i id="fill"></i></div>
+    <div class="timer" id="timer">Vui lòng đợi 15 giây để tiếp tục...</div>
+
+    <div class="btns">
+      <a class="btn btn-pro" href="./#pro">👑 NÂNG CẤP PRO NGAY (149.000đ)</a>
+      <button class="btn btn-ghost" id="close-btn" type="button" disabled onclick="window.close()">Đợi 15s...</button>
+    </div>
+
+    <div class="ad-slot">
+      <!-- Dán mã Google AdSense unit vào đây sau khi được duyệt -->
+      Vị trí dự phòng Google AdSense (ca-pub-...)
+    </div>
+  </div>
+
+  <script>
+    const total = 15;
+    let left = total;
+    const numEl = document.getElementById('num');
+    const fillEl = document.getElementById('fill');
+    const timerEl = document.getElementById('timer');
+    const btnEl = document.getElementById('close-btn');
+    const iv = setInterval(() => {
+      left--;
+      const pct = Math.min(100, Math.round(((total - left) / total) * 100));
+      fillEl.style.width = pct + '%';
+      if (left <= 0) {
+        clearInterval(iv);
+        numEl.textContent = '✓';
+        timerEl.style.color = '#34d399';
+        timerEl.textContent = 'Đã hoàn tất 15 giây! Bạn có thể đóng tab và tiếp tục trong Discord.';
+        btnEl.disabled = false;
+        btnEl.textContent = 'Quay lại Discord';
+      } else {
+        numEl.textContent = String(left);
+        timerEl.textContent = `Vui lòng đợi ${left} giây để tiếp tục...`;
+        btnEl.textContent = `Đợi ${left}s...`;
+      }
+    }, 1000);
+  </script>
+</body>
+</html>

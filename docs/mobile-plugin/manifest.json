@@ -1,0 +1,14 @@
+{
+  "name": "Discord Quest Helper",
+  "description": "Auto hoàn thành nhiệm vụ Discord ngay trong app mobile (Revenge / Bunny / Kettu / Vendetta). Hỗ trợ Video, Activity, Orbs, Tự canh 24/7.",
+  "authors": [
+    {
+      "name": "GanZnosuy"
+    }
+  ],
+  "main": "index.js",
+  "vendetta": {
+    "icon": "ic_trophy"
+  },
+  "hash": "306faf0b06d07dae124169bcd34c01b7226774a4e37fe6e39a2db90c3b57fa70"
+}
